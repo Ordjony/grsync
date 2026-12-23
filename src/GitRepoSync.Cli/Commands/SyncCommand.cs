@@ -23,10 +23,14 @@ internal static class SyncCommand
             Description = "Seconds one git command may run before the repo is reported as failed.",
             DefaultValueFactory = _ => (int)SyncOptions.Default.GitTimeout.TotalSeconds,
         };
+        var force = new Option<bool>("--force", "-f")
+        {
+            Description = "Switch repos to their configured branch before pulling. Repos with uncommitted changes are skipped.",
+        };
         parallel.Validators.Add(result => RequirePositive(result, parallel));
         timeout.Validators.Add(result => RequirePositive(result, timeout));
 
-        var command = new Command("sync", "Fast-forward repositories to their upstream branches.") { group, parallel, timeout };
+        var command = new Command("sync", "Fast-forward repositories to their upstream branches.") { group, parallel, timeout, force };
         command.Aliases.Add("pull");
         command.SetAction(CommandContext.Handle(async (context, parseResult, cancellationToken) =>
         {
@@ -40,7 +44,8 @@ internal static class SyncCommand
 
             var options = new SyncOptions(
                 parseResult.GetValue(parallel),
-                TimeSpan.FromSeconds(parseResult.GetValue(timeout)));
+                TimeSpan.FromSeconds(parseResult.GetValue(timeout)),
+                parseResult.GetValue(force));
             var printer = new SyncResultPrinter(context.Out, context.UseColor, repos.Max(repo => repo.Name.Length));
 
             var results = await new RepoSyncer(new GitRunner()).SyncAsync(repos, options, printer.Print, cancellationToken);
