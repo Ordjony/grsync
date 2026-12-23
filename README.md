@@ -1,0 +1,79 @@
+# git-repo-sync (`grsync`)
+
+Keep a set of local git repositories up to date. Put repos into groups, then fast-forward a whole group — or everything — with one command, from the shell or from a terminal UI.
+
+## Install
+
+As a .NET tool (requires the .NET 11 runtime):
+
+```sh
+dotnet tool install -g Ordjony.GRSync
+```
+
+## Usage
+
+```sh
+grsync add ~/src/my-repo --group work --group ui   # add a repo, optionally to groups
+grsync add ~/dotfiles --name dots                  # name defaults to the folder name
+grsync add ~/src/some-repo --branch main           # pull only while main is checked out
+grsync list [--group work]                         # show repos
+grsync group add dots home                         # put a repo in more groups
+grsync group remove my-repo ui
+grsync group list
+grsync branch my-repo develop                      # set the branch to pull into
+grsync branch my-repo --clear                      # pull into whatever is checked out again
+grsync disable dots                                # keep it listed, leave it out of syncs
+grsync enable dots
+grsync remove dots                                 # removes it from the list, not from disk
+
+grsync sync                                        # sync every enabled repo
+grsync sync work --parallel 4 --timeout 60         # sync one group
+
+grsync                                             # open the terminal UI (same as `grsync tui`)
+```
+
+`grsync sync` runs `git pull --ff-only` in each repo. It skips a repo, leaving it untouched, when the folder is missing, it is not a git repository, HEAD is detached, the branch has no upstream, or tracked files have uncommitted changes. A branch that has diverged from its upstream is reported as failed.
+
+A repo with a `branch` set is pulled only while that branch is checked out. On any other branch, or with HEAD detached, sync runs `git fetch` instead and reports the repo as fetched, leaving the working tree alone.
+
+Exit codes: `0` success (skipped repos included), `1` at least one repo failed to sync, `2` invalid input.
+
+### Terminal UI
+
+| Key | Action |
+| --- | --- |
+| F2 | Add a repo |
+| F3 | Edit the selected repo's groups and branch |
+| F4 | Enable or disable the selected repo |
+| F5 | Sync the selected group (or all repos) |
+| F6 | Sync the selected repo |
+| Del | Remove the selected repo from the list |
+| Esc | Quit |
+
+## Repo list
+
+The list is a JSON file you can also edit by hand:
+
+- `--config <file>` if given, else
+- `$GRS_CONFIG` if set, else
+- `%APPDATA%\grsync\repos.json` on Windows, `$XDG_CONFIG_HOME/grsync/repos.json` (default `~/.config/grsync/repos.json`) elsewhere.
+
+```json
+{
+  "repos": [
+    { "name": "my-repo", "path": "/home/me/src/my-repo", "groups": [ "work", "ui" ], "enabled": true },
+    { "name": "some-repo", "path": "/home/me/src/some-repo", "groups": [ "work" ], "enabled": true, "branch": "main" }
+  ]
+}
+```
+
+Every change re-reads the file under a lock and writes it atomically, so hand edits and a running TUI don't overwrite each other.
+
+## Build
+
+Requires the .NET 11 SDK.
+
+```sh
+dotnet test
+dotnet pack src/GitRepoSync.Cli -c Release -o artifacts/nupkg
+```
