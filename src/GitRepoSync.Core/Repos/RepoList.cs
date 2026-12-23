@@ -54,6 +54,32 @@ public sealed record RepoList
         return this with { Repos = Repos.Where(entry => entry != repo).ToList() };
     }
 
+    public RepoList RemoveByPaths(IReadOnlySet<string> paths) =>
+        this with { Repos = Repos.Where(repo => !paths.Contains(repo.Path)).ToList() };
+
+    /// <summary>
+    /// Adds groups to the repositories with the given stored paths, leaving branches unchanged when blank.
+    /// </summary>
+    public RepoList EditByPaths(IReadOnlySet<string> paths, IEnumerable<string> groups, string? branch)
+    {
+        var added = MergeGroups([], groups);
+        var newBranch = ValidateBranchName(branch);
+        return UpdateByPaths(paths, repo => repo with
+        {
+            Groups = added.Count == 0 ? repo.Groups : MergeGroups(repo.Groups, added),
+            Branch = newBranch ?? repo.Branch,
+        });
+    }
+
+    /// <summary>
+    /// Disables the entire selection if any selected repo is enabled; otherwise enables it.
+    /// </summary>
+    public RepoList ToggleEnabledByPaths(IReadOnlySet<string> paths)
+    {
+        var enable = !Repos.Any(repo => paths.Contains(repo.Path) && repo.Enabled);
+        return UpdateByPaths(paths, repo => repo with { Enabled = enable });
+    }
+
     public RepoList AddToGroups(string reference, IEnumerable<string> groups) =>
         Replace(Find(reference), repo => repo with { Groups = MergeGroups(repo.Groups, groups) });
 
@@ -129,6 +155,9 @@ public sealed record RepoList
 
     private RepoList Replace(RepoEntry repo, Func<RepoEntry, RepoEntry> change) =>
         this with { Repos = Repos.Select(entry => entry == repo ? change(entry) : entry).ToList() };
+
+    private RepoList UpdateByPaths(IReadOnlySet<string> paths, Func<RepoEntry, RepoEntry> change) =>
+        this with { Repos = Repos.Select(repo => paths.Contains(repo.Path) ? change(repo) : repo).ToList() };
 
     private static List<string> MergeGroups(IEnumerable<string> existing, IEnumerable<string> added)
     {

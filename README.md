@@ -51,12 +51,15 @@ Exit codes: `0` success (skipped repos included), `1` at least one repo failed t
 | --- | --- |
 | Tab | Switch focus between the Groups and Repos panes |
 | F2 | Add a repo |
-| F3 | Edit the selected repo's groups and branch |
-| F4 | Enable or disable the selected repo |
-| F5 | Sync the selected group (or all repos) |
-| F6 | Sync the selected repo |
-| Del | Remove the selected repo from the list |
+| Space | Mark or unmark the current repo (marked rows stay highlighted in cyan) |
+| F3 | Edit groups and branch |
+| F4 | Enable or disable repos |
+| F5 | Sync the current group (or all repos) |
+| F6 | Sync the current repo |
+| Del | Remove repos from the list after confirmation |
 | Esc | Quit |
+
+F3, F4, and Del act on marked repos, or on the current row if none are marked. Changing the group filter or saving a bulk edit clears marks. Bulk F3 adds groups without replacing existing ones and sets the sync branch only if you enter one. Bulk F4 turns all marked repos off if any are on; if all are off, it turns them all on. F5 and F6 ignore marks.
 
 ## Repo list
 

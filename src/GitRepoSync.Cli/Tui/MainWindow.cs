@@ -4,6 +4,7 @@ using GitRepoSync.Core.Git;
 using GitRepoSync.Core.Repos;
 using GitRepoSync.Core.Sync;
 using Terminal.Gui.App;
+using Terminal.Gui.Drawing;
 using Terminal.Gui.Input;
 using Terminal.Gui.ViewBase;
 using Terminal.Gui.Views;
@@ -17,6 +18,8 @@ internal sealed class MainWindow : Window
 
     private const string AllReposLabel = "All repos";
     private const int DetailsHeight = 7;
+    private static readonly Terminal.Gui.Drawing.Attribute MarkedRow = new(ColorName16.Black, ColorName16.Cyan);
+    private static readonly Terminal.Gui.Drawing.Attribute FocusedMarkedRow = new(ColorName16.Black, ColorName16.BrightCyan);
 
     private readonly IApplication _app;
     private readonly RepoListStore _store;
@@ -25,6 +28,8 @@ internal sealed class MainWindow : Window
 
     private readonly ObservableCollection<string> _groupItems = [];
     private readonly ObservableCollection<string> _repoItems = [];
+    private readonly HashSet<string> _markedPaths = new(RepoPath.Comparer);
+    private readonly FrameView _reposFrame;
     private readonly ListView _groupsView = new() { Id = GroupsListId, Width = Dim.Fill(), Height = Dim.Fill() };
     private readonly ListView _reposView = new() { Id = ReposListId, Width = Dim.Fill(), Height = Dim.Fill() };
     private readonly Label _details = new() { Width = Dim.Fill(), Height = Dim.Fill() };
@@ -32,6 +37,8 @@ internal sealed class MainWindow : Window
     private RepoList _list = new();
     private IReadOnlyList<RepoEntry> _visibleRepos = [];
     private bool _syncing;
+    private bool _refreshingGroups;
+    private int _repoNameWidth;
 
     public MainWindow(IApplication app, RepoListStore store)
     {
@@ -46,14 +53,13 @@ internal sealed class MainWindow : Window
         };
         groupsFrame.Add(_groupsView);
 
-        var reposFrame = new FrameView
+        _reposFrame = new FrameView
         {
-            Title = "Repos",
             X = Pos.Right(groupsFrame),
             Width = Dim.Fill(),
             Height = Dim.Fill(Dim.Absolute(DetailsHeight + 1)),
         };
-        reposFrame.Add(_reposView);
+        _reposFrame.Add(_reposView);
 
         var detailsFrame = new FrameView
         {
@@ -66,10 +72,34 @@ internal sealed class MainWindow : Window
 
         _groupsView.SetSource(_groupItems);
         _reposView.SetSource(_repoItems);
-        _groupsView.ValueChanged += (_, _) => RefreshRepos();
+        _groupsView.ValueChanged += (_, _) =>
+        {
+            if (!_refreshingGroups)
+            {
+                _markedPaths.Clear();
+                RefreshRepos();
+            }
+        };
         _reposView.ValueChanged += (_, _) => RefreshDetails();
+        _reposView.RowRender += (_, row) =>
+        {
+            if (row.Row >= 0 && row.Row < _visibleRepos.Count && _markedPaths.Contains(_visibleRepos[row.Row].Path))
+            {
+                row.RowAttribute = _reposView.HasFocus && _reposView.SelectedItem == row.Row
+                    ? FocusedMarkedRow
+                    : MarkedRow;
+            }
+        };
+        _reposView.KeyDown += (_, key) =>
+        {
+            if (key == Key.Space && ReferenceEquals(_app.TopRunnableView, this))
+            {
+                ToggleMark();
+                key.Handled = true;
+            }
+        };
 
-        Add(groupsFrame, reposFrame, detailsFrame, CreateStatusBar());
+        Add(groupsFrame, _reposFrame, detailsFrame, CreateStatusBar());
 
         Reload();
         UpdateTitle();
@@ -145,15 +175,29 @@ internal sealed class MainWindow : Window
     {
         var selected = SelectedGroup;
 
-        _groupItems.Clear();
-        _groupItems.Add(AllReposLabel);
-        foreach (var group in _list.Groups)
+        _refreshingGroups = true;
+        try
         {
-            _groupItems.Add(group);
+            _groupItems.Clear();
+            _groupItems.Add(AllReposLabel);
+            foreach (var group in _list.Groups)
+            {
+                _groupItems.Add(group);
+            }
+
+            var index = selected is null ? 0 : _groupItems.IndexOf(selected);
+            if (index < 0)
+            {
+                _markedPaths.Clear();
+            }
+
+            _groupsView.SelectedItem = Math.Max(0, index);
+        }
+        finally
+        {
+            _refreshingGroups = false;
         }
 
-        var index = selected is null ? 0 : _groupItems.IndexOf(selected);
-        _groupsView.SelectedItem = Math.Max(0, index);
         RefreshRepos();
     }
 
@@ -163,27 +207,47 @@ internal sealed class MainWindow : Window
         var group = SelectedGroup;
 
         _visibleRepos = _list.Repos.Where(repo => group is null || repo.IsInGroup(group)).ToList();
-        var nameWidth = _visibleRepos.Select(repo => repo.Name.Length).DefaultIfEmpty(4).Max();
+        _markedPaths.IntersectWith(_visibleRepos.Select(repo => repo.Path));
+        _repoNameWidth = _visibleRepos.Select(repo => repo.Name.Length).DefaultIfEmpty(4).Max();
 
         _repoItems.Clear();
         foreach (var repo in _visibleRepos)
         {
-            _repoItems.Add(FormatRepoLine(repo, nameWidth));
+            _repoItems.Add(FormatRepoLine(repo));
         }
 
         var index = _visibleRepos.ToList().FindIndex(repo => RepoPath.Comparer.Equals(repo.Path, selectedPath));
         _reposView.SelectedItem = _visibleRepos.Count == 0 ? null : Math.Max(0, index);
+        UpdateReposTitle();
         RefreshDetails();
     }
 
-    private string FormatRepoLine(RepoEntry repo, int nameWidth)
+    private void ToggleMark()
+    {
+        if (SelectedRepo is not { } repo)
+        {
+            return;
+        }
+
+        if (!_markedPaths.Add(repo.Path))
+        {
+            _markedPaths.Remove(repo.Path);
+        }
+
+        _reposView.SetNeedsDraw();
+        UpdateReposTitle();
+    }
+
+    private void UpdateReposTitle() => _reposFrame.Title = $"Repos ({_markedPaths.Count} selected, Space to mark)";
+
+    private string FormatRepoLine(RepoEntry repo)
     {
         var enabled = repo.Enabled ? "on " : "off";
         var state = _syncResults.TryGetValue(repo.Path, out var result)
             ? $"{SyncResultPrinter.Label(result.State),-7}  {result.Message}"
             : string.Empty;
 
-        return $"{enabled}  {repo.Name.PadRight(nameWidth)}  {state}";
+        return $"{enabled}  {repo.Name.PadRight(_repoNameWidth)}  {state}";
     }
 
     private void RefreshDetails()
@@ -210,7 +274,7 @@ internal sealed class MainWindow : Window
     private void UpdateTitle() =>
         Title = $"grsync — {_store.FilePath}{(_syncing ? "  [syncing…]" : string.Empty)}";
 
-    private void Mutate(Func<RepoList, RepoList> change)
+    private void Mutate(Func<RepoList, RepoList> change, bool clearMarksOnSuccess = false)
     {
         try
         {
@@ -221,6 +285,11 @@ internal sealed class MainWindow : Window
             ShowError(exception.Message);
             Reload();
             return;
+        }
+
+        if (clearMarksOnSuccess)
+        {
+            _markedPaths.Clear();
         }
 
         RefreshGroups();
@@ -245,6 +314,18 @@ internal sealed class MainWindow : Window
 
     private void ShowEditDialog()
     {
+        if (_markedPaths.Count > 0)
+        {
+            var paths = _markedPaths.ToHashSet(RepoPath.Comparer);
+            var batchDialog = new RepoFormDialog(_app, $"Edit {paths.Count} selected", path: null, name: null, groups: string.Empty, branch: string.Empty, batch: true);
+            if (batchDialog.Run() is { } batchValues && (batchValues.Groups.Count > 0 || batchValues.Branch is not null))
+            {
+                Mutate(list => list.EditByPaths(paths, batchValues.Groups, batchValues.Branch), clearMarksOnSuccess: true);
+            }
+
+            return;
+        }
+
         if (SelectedRepo is not { } repo)
         {
             return;
@@ -259,7 +340,12 @@ internal sealed class MainWindow : Window
 
     private void ToggleSelected()
     {
-        if (SelectedRepo is { } repo)
+        if (_markedPaths.Count > 0)
+        {
+            var paths = _markedPaths.ToHashSet(RepoPath.Comparer);
+            Mutate(list => list.ToggleEnabledByPaths(paths));
+        }
+        else if (SelectedRepo is { } repo)
         {
             Mutate(list => list.SetEnabled(repo.Path, !repo.Enabled));
         }
@@ -267,15 +353,23 @@ internal sealed class MainWindow : Window
 
     private void RemoveSelected()
     {
-        if (SelectedRepo is not { } repo)
+        var paths = _markedPaths.ToHashSet(RepoPath.Comparer);
+        var target = $"{paths.Count} selected repos";
+        if (paths.Count == 0)
         {
-            return;
+            if (SelectedRepo is not { } repo)
+            {
+                return;
+            }
+
+            paths.Add(repo.Path);
+            target = $"'{repo.Name}'";
         }
 
-        var answer = MessageBox.Query(_app, "Remove repo", $"Remove '{repo.Name}' from the list?\nThe folder itself is not deleted.", "_Cancel", "_Remove");
+        var answer = MessageBox.Query(_app, "Remove repos", $"Remove {target} from the list?\nNo folders will be deleted.", "_Cancel", "_Remove");
         if (answer == 1)
         {
-            Mutate(list => list.Remove(repo.Path));
+            Mutate(list => list.RemoveByPaths(paths));
         }
     }
 
