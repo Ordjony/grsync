@@ -49,6 +49,74 @@ public sealed class GrsCommandTests : IAsyncLifetime
         Assert.False(File.Exists(_configPath));
     }
 
+    [Theory]
+    [InlineData("--recursive")]
+    [InlineData("-r")]
+    public async Task Scan_ShouldAddChildRepositoriesAndExpandSearchWithRecursiveOption(string recursive)
+    {
+        var root = Path.Join(_sandbox.Root, "scan root");
+        var direct = Path.Join(root, "repo");
+        var deeper = Path.Join(direct, "nested", "repo");
+        var worktree = Path.Join(root, "worktree");
+        var bare = Path.Join(root, "bare.git");
+        Directory.CreateDirectory(Path.Join(root, "ordinary", ".git"));
+        await _sandbox.GitAsync(_sandbox.Root, "init", root);
+        await _sandbox.GitAsync(_sandbox.Root, "clone", _sandbox.RemotePath, worktree);
+        await _sandbox.GitAsync(worktree, "worktree", "add", "--detach", direct);
+        Directory.CreateDirectory(Path.GetDirectoryName(deeper)!);
+        await _sandbox.GitAsync(_sandbox.Root, "init", deeper);
+        await _sandbox.GitAsync(_sandbox.Root, "init", "--bare", bare);
+
+        var shallow = await RunAsync("scan", root);
+        var store = new RepoListStore(_configPath);
+
+        Assert.Equal(0, shallow.ExitCode);
+        Assert.Equal([bare, direct, worktree], (await store.LoadAsync(Token)).Repos.Select(repo => repo.Path));
+        await RunAsync("disable", "repo");
+
+        var deep = await RunAsync("scan", root, recursive);
+        var repeated = await RunAsync("scan", root, recursive);
+        var list = await store.LoadAsync(Token);
+
+        Assert.Equal(0, deep.ExitCode);
+        Assert.Equal(0, repeated.ExitCode);
+        Assert.Equal([bare, direct, worktree, deeper], list.Repos.Select(repo => repo.Path));
+        Assert.False(list.Find("repo").Enabled);
+        Assert.Equal(deeper, list.Find("repo-2").Path);
+    }
+
+    [Fact]
+    public async Task Scan_ShouldAddOnlyMissingRepository_WhenOneIsAlreadyListed()
+    {
+        var root = Path.Join(_sandbox.Root, "scan");
+        var existing = Path.Join(root, "existing");
+        var missing = Path.Join(root, "missing");
+        await _sandbox.GitAsync(_sandbox.Root, "init", existing);
+        await _sandbox.GitAsync(_sandbox.Root, "init", missing);
+        var add = await RunAsync("add", existing, "--name", "saved", "--group", "work");
+        var store = new RepoListStore(_configPath);
+
+        Assert.Equal(0, add.ExitCode);
+        Assert.Equal(existing, Assert.Single((await store.LoadAsync(Token)).Repos).Path);
+
+        var scan = await RunAsync("scan", root);
+        var list = await store.LoadAsync(Token);
+
+        Assert.Equal(0, scan.ExitCode);
+        Assert.Equal([existing, missing], list.Repos.Select(repo => repo.Path).Order(RepoPath.Comparer));
+        Assert.Equal(["work"], list.Find("saved").Groups);
+    }
+
+    [Fact]
+    public async Task Scan_ShouldReturnInvalidInput_WhenFolderDoesNotExist()
+    {
+        var result = await RunAsync("scan", Path.Join(_sandbox.Root, "missing"), "-r");
+
+        Assert.Equal(2, result.ExitCode);
+        Assert.Contains("does not exist", result.Error);
+        Assert.False(File.Exists(_configPath));
+    }
+
     [Fact]
     public async Task Remove_ShouldReturnInvalidInput_WhenRepoIsUnknown()
     {
@@ -241,6 +309,7 @@ public sealed class GrsCommandTests : IAsyncLifetime
     [Theory]
     [InlineData("sync", "--parallel", "0")]
     [InlineData("sync", "--timeout", "0")]
+    [InlineData("scan")]
     [InlineData("frobnicate")]
     public async Task Invoke_ShouldReturnInvalidInput_WhenArgumentsDoNotParse(params string[] args)
     {
