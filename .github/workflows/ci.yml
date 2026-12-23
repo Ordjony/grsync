@@ -1,0 +1,40 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6.0.3
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - run: dotnet test -c Release
+
+  tool:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6.0.3
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Pack tool package
+        run: dotnet pack src/GitRepoSync.Cli -c Release -p:Version=0.0.0-ci -o artifacts/nupkg
+      - name: Install tool package
+        run: dotnet tool install Ordjony.GitRepoSync --version 0.0.0-ci --add-source artifacts/nupkg --tool-path artifacts/tool
+      - name: Smoke test
+        run: |
+          ./artifacts/tool/grsync --version
+          GRS_CONFIG="$RUNNER_TEMP/repos.json" ./artifacts/tool/grsync add . --group ci
+          GRS_CONFIG="$RUNNER_TEMP/repos.json" ./artifacts/tool/grsync list

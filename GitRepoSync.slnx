@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/GitRepoSync.Cli/GitRepoSync.Cli.csproj" />
+    <Project Path="src/GitRepoSync.Core/GitRepoSync.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/GitRepoSync.Tests/GitRepoSync.Tests.csproj" />
+  </Folder>
+</Solution>
