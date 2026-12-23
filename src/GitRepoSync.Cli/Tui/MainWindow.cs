@@ -89,8 +89,8 @@ internal sealed class MainWindow : Window
         AppShortcut(Key.F5, "Sync group", SyncSelectedGroup),
         AppShortcut(Key.F6, "Sync repo", SyncSelectedRepo),
         AppShortcut(Key.Delete, "Remove", RemoveSelected),
-        new(Key.Esc, "Quit", () => _app.RequestStop(this)),
         new(Key.Tab, "Switch pane", SwitchPane),
+        new(Key.Esc, "Quit", () => _app.RequestStop(this)),
     ]);
 
     protected override bool OnKeyDown(Key key)
