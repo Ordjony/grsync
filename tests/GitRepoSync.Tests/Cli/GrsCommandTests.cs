@@ -148,6 +148,27 @@ public sealed class GrsCommandTests : IAsyncLifetime
         Assert.Equal(featureHead, await _sandbox.HeadAsync(onFeature));
     }
 
+    [Theory]
+    [InlineData("--force")]
+    [InlineData("-f")]
+    public async Task Sync_ShouldSwitchOnlyReposWithConfiguredBranch_WhenForced(string option)
+    {
+        var configured = await _sandbox.CloneAsync("configured");
+        var unconfigured = await _sandbox.CloneAsync("unconfigured");
+        await _sandbox.GitAsync(configured.Path, "switch", "-c", "feature");
+        await _sandbox.GitAsync(unconfigured.Path, "switch", "-c", "feature");
+        await RunAsync("add", configured.Path, "-b", "main");
+        await RunAsync("add", unconfigured.Path);
+        await _sandbox.PushUpstreamCommitsAsync(1);
+
+        var result = await RunAsync("sync", option);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("1 updated, 0 fetched, 0 current, 1 skipped, 0 failed", result.Output);
+        Assert.Equal("main", (await _sandbox.GitAsync(configured.Path, "branch", "--show-current")).Output);
+        Assert.Equal("feature", (await _sandbox.GitAsync(unconfigured.Path, "branch", "--show-current")).Output);
+    }
+
     [Fact]
     public async Task Branch_ShouldSetAndClearBranch_WhenRepoIsListed()
     {

@@ -21,9 +21,9 @@ public sealed record SyncResult(RepoEntry Repo, SyncState State, string Message)
 }
 
 /// <summary>
-/// How many repos to sync at once and how long one git command may run.
+/// How many repos to sync at once, how long one git command may run, and whether to switch repos to their configured branch.
 /// </summary>
-public sealed record SyncOptions(int MaxParallelism, TimeSpan GitTimeout)
+public sealed record SyncOptions(int MaxParallelism, TimeSpan GitTimeout, bool SwitchToConfiguredBranch = false)
 {
     public static SyncOptions Default { get; } = new(Math.Clamp(Environment.ProcessorCount, 2, 8), TimeSpan.FromMinutes(2));
 }

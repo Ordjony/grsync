@@ -28,6 +28,7 @@ grsync remove dots                                 # removes it from the list, n
 
 grsync sync                                        # sync every enabled repo
 grsync sync work --parallel 4 --timeout 60         # sync one group
+grsync sync --force                                # switch repos to their configured branch first (-f)
 
 grsync                                             # open the terminal UI (same as `grsync tui`)
 ```
@@ -35,6 +36,8 @@ grsync                                             # open the terminal UI (same 
 `grsync sync` runs `git pull --ff-only` in each repo. It skips a repo, leaving it untouched, when the folder is missing, it is not a git repository, HEAD is detached, the branch has no upstream, or tracked files have uncommitted changes. A branch that has diverged from its upstream is reported as failed.
 
 A repo with a `branch` set is pulled only while that branch is checked out. On any other branch, or with HEAD detached, sync runs `git fetch` instead and reports the repo as fetched, leaving the working tree alone.
+
+With `--force` (`-f`), sync switches such a repo to its configured branch and then pulls, creating the local branch from the remote one if needed. It never discards work: a repo with uncommitted changes to tracked files is fetched but skipped, and stays on its current branch. Repos without a `branch` set are synced as usual.
 
 Exit codes: `0` success (skipped repos included), `1` at least one repo failed to sync, `2` invalid input.
 

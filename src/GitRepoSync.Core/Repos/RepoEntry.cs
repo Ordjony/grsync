@@ -20,7 +20,7 @@ public sealed record RepoEntry
     public bool Enabled { get; init; } = true;
 
     /// <summary>
-    /// The only branch sync pulls into; on any other branch the repo is just fetched.
+    /// The only branch sync pulls into; on any other branch the repo is just fetched, unless sync is told to switch.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Branch { get; init; }
