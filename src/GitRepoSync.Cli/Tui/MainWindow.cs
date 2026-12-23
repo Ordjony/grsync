@@ -12,6 +12,9 @@ namespace GitRepoSync.Cli.Tui;
 
 internal sealed class MainWindow : Window
 {
+    internal const string GroupsListId = "groups-list";
+    internal const string ReposListId = "repos-list";
+
     private const string AllReposLabel = "All repos";
     private const int DetailsHeight = 7;
 
@@ -22,8 +25,8 @@ internal sealed class MainWindow : Window
 
     private readonly ObservableCollection<string> _groupItems = [];
     private readonly ObservableCollection<string> _repoItems = [];
-    private readonly ListView _groupsView = new() { Width = Dim.Fill(), Height = Dim.Fill() };
-    private readonly ListView _reposView = new() { Width = Dim.Fill(), Height = Dim.Fill() };
+    private readonly ListView _groupsView = new() { Id = GroupsListId, Width = Dim.Fill(), Height = Dim.Fill() };
+    private readonly ListView _reposView = new() { Id = ReposListId, Width = Dim.Fill(), Height = Dim.Fill() };
     private readonly Label _details = new() { Width = Dim.Fill(), Height = Dim.Fill() };
 
     private RepoList _list = new();

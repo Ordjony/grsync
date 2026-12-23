@@ -4,7 +4,6 @@ using GitRepoSync.Tests.Infrastructure;
 using Terminal.Gui.App;
 using Terminal.Gui.Drivers;
 using Terminal.Gui.Input;
-using Terminal.Gui.Views;
 
 namespace GitRepoSync.Tests.Cli;
 
@@ -19,24 +18,17 @@ public sealed class TuiNavigationTests
         var session = Assert.IsType<SessionToken>(app.Begin(window));
         try
         {
-            AssertFocusedPane(window, "Repos");
+            Assert.Equal(MainWindow.ReposListId, window.MostFocused?.Id);
 
             app.Keyboard.RaiseKeyDownEvent(Key.Tab);
-            AssertFocusedPane(window, "Groups");
+            Assert.Equal(MainWindow.GroupsListId, window.MostFocused?.Id);
 
             app.Keyboard.RaiseKeyDownEvent(Key.Tab);
-            AssertFocusedPane(window, "Repos");
+            Assert.Equal(MainWindow.ReposListId, window.MostFocused?.Id);
         }
         finally
         {
             app.End(session);
         }
-    }
-
-    private static void AssertFocusedPane(MainWindow window, string title)
-    {
-        var list = Assert.IsType<ListView>(window.MostFocused);
-        var pane = Assert.IsType<FrameView>(list.SuperView);
-        Assert.Equal(title, pane.Title);
     }
 }
