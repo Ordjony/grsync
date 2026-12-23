@@ -90,7 +90,25 @@ internal sealed class MainWindow : Window
         AppShortcut(Key.F6, "Sync repo", SyncSelectedRepo),
         AppShortcut(Key.Delete, "Remove", RemoveSelected),
         new(Key.Esc, "Quit", () => _app.RequestStop(this)),
+        new(Key.Tab, "Switch pane", SwitchPane),
     ]);
+
+    protected override bool OnKeyDown(Key key)
+    {
+        if (ReferenceEquals(_app.TopRunnableView, this) && key == Key.Tab)
+        {
+            SwitchPane();
+            return true;
+        }
+
+        return base.OnKeyDown(key);
+    }
+
+    private void SwitchPane()
+    {
+        var target = _reposView.HasFocus ? _groupsView : _reposView;
+        target.SetFocus();
+    }
 
     private Shortcut AppShortcut(Key key, string title, Action action) =>
         new(key, title, () => RunWhenOnTop(action)) { BindKeyToApplication = true };

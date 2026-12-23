@@ -42,6 +42,7 @@ Exit codes: `0` success (skipped repos included), `1` at least one repo failed t
 
 | Key | Action |
 | --- | --- |
+| Tab | Switch focus between the Groups and Repos panes |
 | F2 | Add a repo |
 | F3 | Edit the selected repo's groups and branch |
 | F4 | Enable or disable the selected repo |
