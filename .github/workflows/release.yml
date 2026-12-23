@@ -25,7 +25,7 @@ jobs:
       - uses: actions/upload-artifact@v5
         with:
           name: tool-package
-          path: artifacts/nupkg/Ordjony.GitRepoSync.${{ env.VERSION }}.nupkg
+          path: artifacts/nupkg/Ordjony.GRSync.${{ env.VERSION }}.nupkg
           if-no-files-found: error
 
   publish:

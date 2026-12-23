@@ -9,7 +9,7 @@
   <PropertyGroup>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>grsync</ToolCommandName>
-    <PackageId>Ordjony.GitRepoSync</PackageId>
+    <PackageId>Ordjony.GRSync</PackageId>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 

@@ -7,7 +7,7 @@ Keep a set of local git repositories up to date. Put repos into groups, then fas
 As a .NET tool (requires the .NET 11 runtime):
 
 ```sh
-dotnet tool install -g Ordjony.GitRepoSync
+dotnet tool install -g Ordjony.GRSync
 ```
 
 ## Usage
