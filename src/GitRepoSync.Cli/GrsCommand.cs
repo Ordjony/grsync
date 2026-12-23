@@ -30,6 +30,7 @@ public static class GrsCommand
         {
             ConfigOption,
             RepoCommands.Add(),
+            ScanCommand.Create(),
             RepoCommands.Remove(),
             RepoCommands.List(),
             RepoCommands.Branch(),

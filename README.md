@@ -16,6 +16,8 @@ dotnet tool install -g Ordjony.GRSync
 grsync add ~/src/my-repo --group work --group ui   # add a repo, optionally to groups
 grsync add ~/dotfiles --name dots                  # name defaults to the folder name
 grsync add ~/src/some-repo --branch main           # pull only while main is checked out
+grsync scan ~/src                                  # add repos in immediate subfolders
+grsync scan ~/src --recursive                      # also scan deeper subfolders (-r)
 grsync list [--group work]                         # show repos
 grsync group add dots home                         # put a repo in more groups
 grsync group remove my-repo ui
@@ -32,6 +34,8 @@ grsync sync --force                                # switch repos to their confi
 
 grsync                                             # open the terminal UI (same as `grsync tui`)
 ```
+
+`grsync scan` skips repository paths that are already listed. When several repositories share a folder name, scan adds a numeric suffix to give each a unique name. Recursive scans skip directory symlinks and Git metadata.
 
 `grsync sync` runs `git pull --ff-only` in each repo. It skips a repo, leaving it untouched, when the folder is missing, it is not a git repository, HEAD is detached, the branch has no upstream, or tracked files have uncommitted changes. A branch that has diverged from its upstream is reported as failed.
 
