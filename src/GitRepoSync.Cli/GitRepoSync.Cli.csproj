@@ -24,6 +24,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\GitRepoSync.Core\GitRepoSync.Core.csproj" />
+    <InternalsVisibleTo Include="GitRepoSync.Tests" />
   </ItemGroup>
 
 </Project>

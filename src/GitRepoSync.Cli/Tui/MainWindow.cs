@@ -12,6 +12,9 @@ namespace GitRepoSync.Cli.Tui;
 
 internal sealed class MainWindow : Window
 {
+    internal const string GroupsListId = "groups-list";
+    internal const string ReposListId = "repos-list";
+
     private const string AllReposLabel = "All repos";
     private const int DetailsHeight = 7;
 
@@ -22,8 +25,8 @@ internal sealed class MainWindow : Window
 
     private readonly ObservableCollection<string> _groupItems = [];
     private readonly ObservableCollection<string> _repoItems = [];
-    private readonly ListView _groupsView = new() { Width = Dim.Fill(), Height = Dim.Fill() };
-    private readonly ListView _reposView = new() { Width = Dim.Fill(), Height = Dim.Fill() };
+    private readonly ListView _groupsView = new() { Id = GroupsListId, Width = Dim.Fill(), Height = Dim.Fill() };
+    private readonly ListView _reposView = new() { Id = ReposListId, Width = Dim.Fill(), Height = Dim.Fill() };
     private readonly Label _details = new() { Width = Dim.Fill(), Height = Dim.Fill() };
 
     private RepoList _list = new();
@@ -89,8 +92,26 @@ internal sealed class MainWindow : Window
         AppShortcut(Key.F5, "Sync group", SyncSelectedGroup),
         AppShortcut(Key.F6, "Sync repo", SyncSelectedRepo),
         AppShortcut(Key.Delete, "Remove", RemoveSelected),
+        new(Key.Tab, "Switch pane", SwitchPane),
         new(Key.Esc, "Quit", () => _app.RequestStop(this)),
     ]);
+
+    protected override bool OnKeyDown(Key key)
+    {
+        if (ReferenceEquals(_app.TopRunnableView, this) && key == Key.Tab)
+        {
+            SwitchPane();
+            return true;
+        }
+
+        return base.OnKeyDown(key);
+    }
+
+    private void SwitchPane()
+    {
+        var target = _reposView.HasFocus ? _groupsView : _reposView;
+        target.SetFocus();
+    }
 
     private Shortcut AppShortcut(Key key, string title, Action action) =>
         new(key, title, () => RunWhenOnTop(action)) { BindKeyToApplication = true };
