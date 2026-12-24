@@ -1,3 +1,4 @@
+using System.Drawing;
 using GitRepoSync.Cli.Tui;
 using GitRepoSync.Core.Repos;
 using GitRepoSync.Tests.Infrastructure;
@@ -106,6 +107,8 @@ public sealed class TuiNavigationTests
         var folders = new[] { "a", "b", "c" }.Select(name => Directory.CreateDirectory(temp.Combine(name))).ToArray();
         await store.UpdateAsync(list => folders.Aggregate(list, (current, folder) => current.Add(folder.FullName)), ct);
         using var app = Application.Create().Init(DriverRegistry.Names.ANSI);
+        // The confirmation dialog wraps text; CI may not provide usable console dimensions.
+        app.Screen = new Rectangle(0, 0, 100, 30);
         using var window = new MainWindow(app, store);
         var session = Assert.IsType<SessionToken>(app.Begin(window));
         try
