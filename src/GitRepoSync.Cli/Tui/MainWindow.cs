@@ -157,8 +157,7 @@ internal sealed class MainWindow : Window
 
             if (key == Key.Esc && _repoQuery.Length > 0)
             {
-                _repoQuery = string.Empty;
-                RefreshRepos();
+                SetRepoQuery(string.Empty);
                 return true;
             }
         }
@@ -177,23 +176,33 @@ internal sealed class MainWindow : Window
         {
             ToggleMark();
             key.Handled = true;
-            return;
         }
+        else if (TryEditRepoQuery(key))
+        {
+            key.Handled = true;
+        }
+    }
 
+    private bool TryEditRepoQuery(Key key)
+    {
         if (key == Key.Backspace && _repoQuery.Length > 0)
         {
-            _repoQuery = _repoQuery[..StringInfo.ParseCombiningCharacters(_repoQuery)[^1]];
-        }
-        else if (!key.IsCtrl && !key.IsAlt && key.AsGrapheme is { Length: > 0 } text && !text.Any(char.IsControl))
-        {
-            _repoQuery += text;
-        }
-        else
-        {
-            return;
+            SetRepoQuery(_repoQuery[..StringInfo.ParseCombiningCharacters(_repoQuery)[^1]]);
+            return true;
         }
 
-        key.Handled = true;
+        if (!key.IsCtrl && !key.IsAlt && key.AsGrapheme is { Length: > 0 } text && !text.Any(char.IsControl))
+        {
+            SetRepoQuery(_repoQuery + text);
+            return true;
+        }
+
+        return false;
+    }
+
+    private void SetRepoQuery(string query)
+    {
+        _repoQuery = query;
         RefreshRepos();
     }
 
