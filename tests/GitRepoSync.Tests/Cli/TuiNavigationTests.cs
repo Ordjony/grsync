@@ -141,6 +141,71 @@ public sealed class TuiNavigationTests
         Assert.All(folders, folder => Assert.True(Directory.Exists(folder.FullName)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NoGroups_ShouldShowOnlyUngroupedRepos_AndStaySelectedAfterEdit(bool hasCustomGroup)
+    {
+        using var temp = new TempDirectory();
+        var store = new RepoListStore(temp.Combine("repos.json"));
+        var ct = TestContext.Current.CancellationToken;
+        await store.UpdateAsync(list => list
+            .Add(temp.Combine("unassigned"))
+            .Add(temp.Combine("other"), groups: hasCustomGroup ? ["work"] : []), ct);
+        using var app = Application.Create().Init(DriverRegistry.Names.ANSI);
+        app.Screen = new Rectangle(0, 0, 80, 30);
+        using var window = new MainWindow(app, store);
+        var session = Assert.IsType<SessionToken>(app.Begin(window));
+        try
+        {
+            var repos = Assert.IsType<ListView>(window.MostFocused);
+            app.Keyboard.RaiseKeyDownEvent(Key.Tab);
+            var groups = Assert.IsType<ListView>(window.MostFocused);
+            Assert.Equal(hasCustomGroup ? ["All repos", "No groups", "work"] : ["All repos", "No groups"],
+                groups.Source!.ToList().Cast<string>());
+            Assert.Equal(0, groups.SelectedItem);
+            Assert.Equal(2, repos.Source!.Count);
+
+            app.Keyboard.RaiseKeyDownEvent(Key.CursorDown);
+            Assert.Equal(1, groups.SelectedItem);
+            Assert.Equal(hasCustomGroup ? 1 : 2, repos.Source.Count);
+            app.Keyboard.RaiseKeyDownEvent(Key.Tab);
+            app.Keyboard.RaiseKeyDownEvent(Key.U);
+            Assert.Contains("unassigned", Assert.Single(repos.Source.ToList().Cast<string>()));
+            app.Keyboard.RaiseKeyDownEvent(Key.Esc);
+
+            app.Iteration += (_, _) =>
+            {
+                if (app.TopRunnableView is Dialog dialog)
+                {
+                    dialog.SubViews.OfType<TextField>().First().Text = "team";
+                    dialog.Result = 1;
+                    app.RequestStop(dialog);
+                }
+            };
+            app.Keyboard.RaiseKeyDownEvent(Key.F3);
+
+            Assert.Equal(1, groups.SelectedItem);
+            if (hasCustomGroup)
+            {
+                Assert.Equal(0, repos.Source.Count);
+                var details = window.SubViews.SelectMany(view => view.SubViews).OfType<Label>()
+                    .Single(label => label.Id == MainWindow.DetailsId);
+                Assert.Equal("No repos without groups.", details.Text);
+            }
+            else
+            {
+                Assert.Contains("other", Assert.Single(repos.Source.ToList().Cast<string>()));
+            }
+        }
+        finally
+        {
+            app.End(session);
+        }
+
+        Assert.Equal(["team"], (await store.LoadAsync(ct)).Repos[0].Groups);
+    }
+
     [Fact]
     public async Task RepoSearch_ShouldUpdateOnEachKey_WithinTheSelectedGroup()
     {
@@ -250,31 +315,34 @@ public sealed class TuiNavigationTests
     }
 
     [Fact]
-    public async Task RepoSearch_ShouldNotTurnUnmarkedMatchesIntoSyncTargets()
+    public async Task SyncGroup_ShouldTargetEnabledReposInSelectedGroup_RegardlessOfSearchOrMarks()
     {
         using var temp = new TempDirectory();
         var store = new RepoListStore(temp.Combine("repos.json"));
         var ct = TestContext.Current.CancellationToken;
         await store.UpdateAsync(list => list
-            .Add(temp.Combine("billing"))
-            .Add(temp.Combine("edge-api"))
-            .Add(temp.Combine("edge-disabled"))
-            .Add(temp.Combine("edge-worker"))
+            .Add(temp.Combine("billing"), groups: ["work"])
+            .Add(temp.Combine("edge-api"), groups: ["work"])
+            .Add(temp.Combine("edge-disabled"), groups: ["work"])
+            .Add(temp.Combine("edge-tools"))
+            .Add(temp.Combine("local"))
             .SetEnabled(temp.Combine("edge-disabled"), false), ct);
         using var app = Application.Create().Init(DriverRegistry.Names.ANSI);
         using var window = new MainWindow(app, store);
         var session = Assert.IsType<SessionToken>(app.Begin(window));
         try
         {
-            app.Keyboard.RaiseKeyDownEvent(Key.Space); // mark billing before it is hidden
             app.Keyboard.RaiseKeyDownEvent(Key.E);
             app.Keyboard.RaiseKeyDownEvent(Key.D);
-            Assert.Empty(window.GetMarkedReposForSync());
+            app.Keyboard.RaiseKeyDownEvent(Key.Space); // mark edge-api; billing and local are hidden
+            Assert.Equal(["billing", "edge-api", "edge-tools", "local"], window.GetGroupReposForSync().Select(repo => repo.Name));
 
-            app.Keyboard.RaiseKeyDownEvent(Key.Space); // mark edge-api
-            app.Keyboard.RaiseKeyDownEvent(Key.CursorDown);
-            app.Keyboard.RaiseKeyDownEvent(Key.Space); // mark disabled repo
-            Assert.Equal("edge-api", Assert.Single(window.GetMarkedReposForSync()).Name);
+            app.Keyboard.RaiseKeyDownEvent(Key.Tab);
+            app.Keyboard.RaiseKeyDownEvent(Key.CursorDown); // No groups
+            Assert.Equal(["edge-tools", "local"], window.GetGroupReposForSync().Select(repo => repo.Name));
+
+            app.Keyboard.RaiseKeyDownEvent(Key.CursorDown); // work
+            Assert.Equal(["billing", "edge-api"], window.GetGroupReposForSync().Select(repo => repo.Name));
         }
         finally
         {
@@ -296,6 +364,7 @@ public sealed class TuiNavigationTests
         {
             app.LayoutAndDraw(true);
             Assert.DoesNotContain("Backspace", app.ToString());
+            Assert.Matches(@"F5\s+Sync group", app.ToString());
             Assert.Matches(@"Esc\s+Clear search[^\r\n]*Ctrl\+C\s+Quit", app.ToString());
 
             if (focusGroups)
