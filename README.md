@@ -55,15 +55,16 @@ Exit codes: `0` success (skipped repos included), `1` at least one repo failed t
 | Space | Mark or unmark the current repo (marked rows stay highlighted in cyan) |
 | F3 | Edit groups and branch |
 | F4 | Enable or disable repos |
-| F5 | Sync enabled repos in the visible list |
+| F5 | Sync enabled repos explicitly marked with Space |
 | F6 | Sync the current repo |
 | Del | Remove repos from the list after confirmation |
 | Backspace | Remove the last search character in the Repos pane |
-| Esc | Clear the search, or quit if there is no query |
+| Esc | Clear the search |
+| Ctrl+C | Quit |
 
 With focus on Repos, start typing to search names in the current group. The toolbar above the list shows `Search: Type to search` until you enter a query. The query is highlighted and the list updates on every keystroke. It matches anywhere in the name, ignoring case. No Enter needed.
 
-F3, F4, and Del act on marked repos, or on the current row if none are marked. Search clears marks from rows it hides. Changing the group filter or saving a bulk edit clears all marks. Bulk F3 adds groups without replacing existing ones and sets the sync branch only if you enter one. Bulk F4 turns all marked repos off if any are on; if all are off, it turns them all on. F5 and F6 ignore marks.
+F3, F4, and Del act on marked repos, or on the current row if none are marked. Search clears marks from rows it hides. Changing the group filter or saving a bulk edit clears all marks. Bulk F3 adds groups without replacing existing ones and sets the sync branch only if you enter one. Bulk F4 turns all marked repos off if any are on; if all are off, it turns them all on. Search does not mark its results. F5 does nothing when no enabled repos are marked; F6 still targets the current row.
 
 ## Repo list
 

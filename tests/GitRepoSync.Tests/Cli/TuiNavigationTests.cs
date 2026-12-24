@@ -250,6 +250,75 @@ public sealed class TuiNavigationTests
     }
 
     [Fact]
+    public async Task RepoSearch_ShouldNotTurnUnmarkedMatchesIntoSyncTargets()
+    {
+        using var temp = new TempDirectory();
+        var store = new RepoListStore(temp.Combine("repos.json"));
+        var ct = TestContext.Current.CancellationToken;
+        await store.UpdateAsync(list => list
+            .Add(temp.Combine("billing"))
+            .Add(temp.Combine("edge-api"))
+            .Add(temp.Combine("edge-disabled"))
+            .Add(temp.Combine("edge-worker"))
+            .SetEnabled(temp.Combine("edge-disabled"), false), ct);
+        using var app = Application.Create().Init(DriverRegistry.Names.ANSI);
+        using var window = new MainWindow(app, store);
+        var session = Assert.IsType<SessionToken>(app.Begin(window));
+        try
+        {
+            app.Keyboard.RaiseKeyDownEvent(Key.Space); // mark billing before it is hidden
+            app.Keyboard.RaiseKeyDownEvent(Key.E);
+            app.Keyboard.RaiseKeyDownEvent(Key.D);
+            Assert.Empty(window.GetMarkedReposForSync());
+
+            app.Keyboard.RaiseKeyDownEvent(Key.Space); // mark edge-api
+            app.Keyboard.RaiseKeyDownEvent(Key.CursorDown);
+            app.Keyboard.RaiseKeyDownEvent(Key.Space); // mark disabled repo
+            Assert.Equal("edge-api", Assert.Single(window.GetMarkedReposForSync()).Name);
+        }
+        finally
+        {
+            app.End(session);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Quit_ShouldUseCtrlCInsteadOfEscape(bool focusGroups)
+    {
+        using var temp = new TempDirectory();
+        using var app = Application.Create().Init(DriverRegistry.Names.ANSI);
+        app.Screen = new Rectangle(0, 0, 180, 30);
+        using var window = new MainWindow(app, new RepoListStore(temp.Combine("repos.json")));
+        var session = Assert.IsType<SessionToken>(app.Begin(window));
+        try
+        {
+            app.LayoutAndDraw(true);
+            Assert.DoesNotContain("Backspace", app.ToString());
+            Assert.Matches(@"Esc\s+Clear search[^\r\n]*Ctrl\+C\s+Quit", app.ToString());
+
+            if (focusGroups)
+            {
+                app.Keyboard.RaiseKeyDownEvent(Key.Tab);
+            }
+
+            app.Keyboard.RaiseKeyDownEvent(Key.Esc);
+            Assert.False(window.StopRequested);
+
+            app.Keyboard.RaiseKeyDownEvent(Key.C.WithCtrl);
+            Assert.True(window.StopRequested);
+        }
+        finally
+        {
+            if (window.IsRunning)
+            {
+                app.End(session);
+            }
+        }
+    }
+
+    [Fact]
     public void Tab_ShouldSwitchFocusBetweenReposAndGroups()
     {
         using var temp = new TempDirectory();

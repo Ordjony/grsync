@@ -138,11 +138,12 @@ internal sealed class MainWindow : Window
         AppShortcut(Key.F2, "Add", ShowAddDialog),
         AppShortcut(Key.F3, "Edit", ShowEditDialog),
         AppShortcut(Key.F4, "On/Off", ToggleSelected),
-        AppShortcut(Key.F5, "Sync visible", SyncVisibleRepos),
+        AppShortcut(Key.F5, "Sync marked", () => StartSync(GetMarkedReposForSync())),
         AppShortcut(Key.F6, "Sync repo", SyncSelectedRepo),
         AppShortcut(Key.Delete, "Remove", RemoveSelected),
         new(Key.Tab, "Switch pane", SwitchPane),
-        new(Key.Esc, "Quit", () => _app.RequestStop(this)),
+        new(Key.Esc, "Clear search", () => RunWhenOnTop(ClearRepoSearch)),
+        new(Key.C.WithCtrl, "Quit", () => _app.RequestStop(this)),
     ]);
 
     protected override bool OnKeyDown(Key key)
@@ -155,9 +156,9 @@ internal sealed class MainWindow : Window
                 return true;
             }
 
-            if (key == Key.Esc && _repoQuery.Length > 0)
+            if (key == Key.Esc)
             {
-                SetRepoQuery(string.Empty);
+                ClearRepoSearch();
                 return true;
             }
         }
@@ -198,6 +199,14 @@ internal sealed class MainWindow : Window
         }
 
         return false;
+    }
+
+    private void ClearRepoSearch()
+    {
+        if (_repoQuery.Length > 0)
+        {
+            SetRepoQuery(string.Empty);
+        }
     }
 
     private void SetRepoQuery(string query)
@@ -449,7 +458,8 @@ internal sealed class MainWindow : Window
         }
     }
 
-    private void SyncVisibleRepos() => StartSync(_visibleRepos.Where(repo => repo.Enabled).ToList());
+    internal IReadOnlyList<RepoEntry> GetMarkedReposForSync() =>
+        _list.Repos.Where(repo => repo.Enabled && _markedPaths.Contains(repo.Path)).ToList();
 
     private void SyncSelectedRepo()
     {
