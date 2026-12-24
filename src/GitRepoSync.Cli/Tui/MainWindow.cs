@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using GitRepoSync.Cli.Commands;
 using GitRepoSync.Core.Git;
 using GitRepoSync.Core.Repos;
@@ -15,6 +16,8 @@ internal sealed class MainWindow : Window
 {
     internal const string GroupsListId = "groups-list";
     internal const string ReposListId = "repos-list";
+    internal const string RepoSearchId = "repo-search";
+    internal const string DetailsId = "repo-details";
 
     private const string AllReposLabel = "All repos";
     private const int DetailsHeight = 7;
@@ -30,12 +33,14 @@ internal sealed class MainWindow : Window
     private readonly ObservableCollection<string> _repoItems = [];
     private readonly HashSet<string> _markedPaths = new(RepoPath.Comparer);
     private readonly FrameView _reposFrame;
+    private readonly Label _repoSearch = new() { Id = RepoSearchId, X = 9, Width = Dim.Auto(), Height = 1 };
     private readonly ListView _groupsView = new() { Id = GroupsListId, Width = Dim.Fill(), Height = Dim.Fill() };
-    private readonly ListView _reposView = new() { Id = ReposListId, Width = Dim.Fill(), Height = Dim.Fill() };
-    private readonly Label _details = new() { Width = Dim.Fill(), Height = Dim.Fill() };
+    private readonly ListView _reposView = new() { Id = ReposListId, Width = Dim.Fill(), Height = Dim.Fill(), KeystrokeNavigator = null };
+    private readonly Label _details = new() { Id = DetailsId, Width = Dim.Fill(), Height = Dim.Fill() };
 
     private RepoList _list = new();
     private IReadOnlyList<RepoEntry> _visibleRepos = [];
+    private string _repoQuery = string.Empty;
     private bool _syncing;
     private bool _refreshingGroups;
     private int _repoNameWidth;
@@ -59,7 +64,20 @@ internal sealed class MainWindow : Window
             Width = Dim.Fill(),
             Height = Dim.Fill(Dim.Absolute(DetailsHeight + 1)),
         };
-        _reposFrame.Add(_reposView);
+        var statusBar = CreateStatusBar();
+        var repoToolbar = new View { Width = Dim.Fill(), Height = 1 };
+        repoToolbar.Add(new Label { X = 1, Text = "Search:" }, _repoSearch);
+        _repoSearch.GettingAttributeForRole += (_, args) =>
+        {
+            if (!args.Handled && args.Role == VisualRole.Normal && _repoQuery.Length > 0)
+            {
+                args.Result = repoToolbar.GetAttributeForRole(VisualRole.Focus);
+                args.Handled = true;
+            }
+        };
+        var repoDivider = new Line { Y = Pos.Bottom(repoToolbar), Length = Dim.Fill() };
+        _reposView.Y = Pos.Bottom(repoDivider);
+        _reposFrame.Add(repoToolbar, repoDivider, _reposView);
 
         var detailsFrame = new FrameView
         {
@@ -90,16 +108,17 @@ internal sealed class MainWindow : Window
                     : MarkedRow;
             }
         };
-        _reposView.KeyDown += (_, key) =>
-        {
-            if (key == Key.Space && ReferenceEquals(_app.TopRunnableView, this))
-            {
-                ToggleMark();
-                key.Handled = true;
-            }
-        };
+        _reposView.KeyDown += (_, key) => HandleRepoKey(key);
 
-        Add(groupsFrame, _reposFrame, detailsFrame, CreateStatusBar());
+        Add(groupsFrame, _reposFrame, detailsFrame, statusBar);
+
+        var titleStyle = _reposFrame.GetAttributeForRole(VisualRole.Focus);
+        repoToolbar.SetScheme(new Scheme
+        {
+            Normal = titleStyle,
+            Disabled = new(titleStyle.Foreground, titleStyle.Background, TextStyle.Faint),
+            Focus = new(titleStyle.Background, titleStyle.Foreground),
+        });
 
         Reload();
         UpdateTitle();
@@ -119,22 +138,81 @@ internal sealed class MainWindow : Window
         AppShortcut(Key.F2, "Add", ShowAddDialog),
         AppShortcut(Key.F3, "Edit", ShowEditDialog),
         AppShortcut(Key.F4, "On/Off", ToggleSelected),
-        AppShortcut(Key.F5, "Sync group", SyncSelectedGroup),
+        AppShortcut(Key.F5, "Sync marked", () => StartSync(GetMarkedReposForSync())),
         AppShortcut(Key.F6, "Sync repo", SyncSelectedRepo),
         AppShortcut(Key.Delete, "Remove", RemoveSelected),
         new(Key.Tab, "Switch pane", SwitchPane),
-        new(Key.Esc, "Quit", () => _app.RequestStop(this)),
+        new(Key.Esc, "Clear search", () => RunWhenOnTop(ClearRepoSearch)),
+        new(Key.C.WithCtrl, "Quit", () => _app.RequestStop(this)),
     ]);
 
     protected override bool OnKeyDown(Key key)
     {
-        if (ReferenceEquals(_app.TopRunnableView, this) && key == Key.Tab)
+        if (ReferenceEquals(_app.TopRunnableView, this))
         {
-            SwitchPane();
-            return true;
+            if (key == Key.Tab)
+            {
+                SwitchPane();
+                return true;
+            }
+
+            if (key == Key.Esc)
+            {
+                ClearRepoSearch();
+                return true;
+            }
         }
 
         return base.OnKeyDown(key);
+    }
+
+    private void HandleRepoKey(Key key)
+    {
+        if (!ReferenceEquals(_app.TopRunnableView, this))
+        {
+            return;
+        }
+
+        if (key == Key.Space)
+        {
+            ToggleMark();
+            key.Handled = true;
+        }
+        else if (TryEditRepoQuery(key))
+        {
+            key.Handled = true;
+        }
+    }
+
+    private bool TryEditRepoQuery(Key key)
+    {
+        if (key == Key.Backspace && _repoQuery.Length > 0)
+        {
+            SetRepoQuery(_repoQuery[..StringInfo.ParseCombiningCharacters(_repoQuery)[^1]]);
+            return true;
+        }
+
+        if (!key.IsCtrl && !key.IsAlt && key.AsGrapheme is { Length: > 0 } text && !text.Any(char.IsControl))
+        {
+            SetRepoQuery(_repoQuery + text);
+            return true;
+        }
+
+        return false;
+    }
+
+    private void ClearRepoSearch()
+    {
+        if (_repoQuery.Length > 0)
+        {
+            SetRepoQuery(string.Empty);
+        }
+    }
+
+    private void SetRepoQuery(string query)
+    {
+        _repoQuery = query;
+        RefreshRepos();
     }
 
     private void SwitchPane()
@@ -206,7 +284,10 @@ internal sealed class MainWindow : Window
         var selectedPath = SelectedRepo?.Path;
         var group = SelectedGroup;
 
-        _visibleRepos = _list.Repos.Where(repo => group is null || repo.IsInGroup(group)).ToList();
+        _visibleRepos = _list.Repos
+            .Where(repo => (group is null || repo.IsInGroup(group))
+                && repo.Name.Contains(_repoQuery, StringComparison.OrdinalIgnoreCase))
+            .ToList();
         _markedPaths.IntersectWith(_visibleRepos.Select(repo => repo.Path));
         _repoNameWidth = _visibleRepos.Select(repo => repo.Name.Length).DefaultIfEmpty(4).Max();
 
@@ -218,6 +299,8 @@ internal sealed class MainWindow : Window
 
         var index = _visibleRepos.ToList().FindIndex(repo => RepoPath.Comparer.Equals(repo.Path, selectedPath));
         _reposView.SelectedItem = _visibleRepos.Count == 0 ? null : Math.Max(0, index);
+        _repoSearch.Enabled = _repoQuery.Length > 0;
+        _repoSearch.Text = _repoSearch.Enabled ? _repoQuery : "Type to search";
         UpdateReposTitle();
         RefreshDetails();
     }
@@ -254,9 +337,11 @@ internal sealed class MainWindow : Window
     {
         if (SelectedRepo is not { } repo)
         {
-            _details.Text = _list.Repos.Count == 0
-                ? $"No repos yet. Press F2 to add one.\nList file: {_store.FilePath}"
-                : "No repos in this group.";
+            _details.Text = _repoQuery.Length > 0
+                ? "No repos match the search."
+                : _list.Repos.Count == 0
+                    ? $"No repos yet. Press F2 to add one.\nList file: {_store.FilePath}"
+                    : "No repos in this group.";
             return;
         }
 
@@ -373,7 +458,8 @@ internal sealed class MainWindow : Window
         }
     }
 
-    private void SyncSelectedGroup() => StartSync(_list.SelectForSync(SelectedGroup));
+    internal IReadOnlyList<RepoEntry> GetMarkedReposForSync() =>
+        _list.Repos.Where(repo => repo.Enabled && _markedPaths.Contains(repo.Path)).ToList();
 
     private void SyncSelectedRepo()
     {

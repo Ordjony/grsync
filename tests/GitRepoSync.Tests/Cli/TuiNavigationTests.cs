@@ -3,6 +3,7 @@ using GitRepoSync.Cli.Tui;
 using GitRepoSync.Core.Repos;
 using GitRepoSync.Tests.Infrastructure;
 using Terminal.Gui.App;
+using Terminal.Gui.Drawing;
 using Terminal.Gui.Drivers;
 using Terminal.Gui.Input;
 using Terminal.Gui.Views;
@@ -138,6 +139,183 @@ public sealed class TuiNavigationTests
         var repos = (await store.LoadAsync(ct)).Repos;
         Assert.Equal(confirm ? ["c"] : ["a", "b", "c"], repos.Select(repo => repo.Name));
         Assert.All(folders, folder => Assert.True(Directory.Exists(folder.FullName)));
+    }
+
+    [Fact]
+    public async Task RepoSearch_ShouldUpdateOnEachKey_WithinTheSelectedGroup()
+    {
+        using var temp = new TempDirectory();
+        var store = new RepoListStore(temp.Combine("repos.json"));
+        var ct = TestContext.Current.CancellationToken;
+        await store.UpdateAsync(list => list
+            .Add(temp.Combine("edge-api"), groups: ["work"])
+            .Add(temp.Combine("core-edge-worker"), groups: ["work"])
+            .Add(temp.Combine("EDGe-tools"))
+            .Add(temp.Combine("edg-proxy"), groups: ["work"])
+            .Add(temp.Combine("edge-path"), name: "billing", groups: ["work", "edge"])
+            .Add(temp.Combine("events"), groups: ["work"]), ct);
+        using var app = Application.Create().Init(DriverRegistry.Names.ANSI);
+        app.Screen = new Rectangle(0, 0, 80, 30);
+        using var window = new MainWindow(app, store);
+        var session = Assert.IsType<SessionToken>(app.Begin(window));
+        try
+        {
+            var repos = Assert.IsType<ListView>(window.MostFocused);
+            var reposFrame = Assert.IsType<FrameView>(repos.SuperView);
+            var toolbar = reposFrame.SubViews.Single(view => view.SubViews.Any(child => child.Id == MainWindow.RepoSearchId));
+            var search = Assert.IsType<Label>(toolbar.SubViews.Single(view => view.Id == MainWindow.RepoSearchId));
+            Assert.Equal(reposFrame.GetAttributeForRole(VisualRole.Focus), toolbar.GetAttributeForRole(VisualRole.Normal));
+            app.LayoutAndDraw(true);
+            Assert.Equal(0, toolbar.Frame.Y);
+            Assert.Matches(@"Search: Type to search[^\r\n]*\r?\n[^\r\n]*─{5}", app.ToString());
+            var details = window.SubViews.SelectMany(view => view.SubViews).OfType<Label>().Single(label => label.Id == MainWindow.DetailsId);
+
+            app.Keyboard.RaiseKeyDownEvent(Key.Tab);
+            app.Keyboard.RaiseKeyDownEvent(Key.E); // Groups can use its own navigation, but must not filter repos.
+            Assert.Equal("Repos (0 selected, Space to mark)", reposFrame.Title);
+            Assert.Equal("Type to search", search.Text);
+            app.Keyboard.RaiseKeyDownEvent(Key.End); // work
+            app.Keyboard.RaiseKeyDownEvent(Key.Tab);
+            Assert.Equal(5, repos.Source!.Count);
+
+            app.Keyboard.RaiseKeyDownEvent(Key.E);
+            Assert.Equal("e", search.Text);
+            Assert.Equal(toolbar.GetAttributeForRole(VisualRole.Focus), search.GetAttributeForRole(VisualRole.Normal));
+            Assert.Equal(4, repos.Source.Count);
+            app.Keyboard.RaiseKeyDownEvent(Key.D);
+            Assert.Equal(3, repos.Source.Count);
+            app.Keyboard.RaiseKeyDownEvent(Key.G);
+            Assert.Equal(3, repos.Source.Count);
+            app.Keyboard.RaiseKeyDownEvent(Key.E.WithShift);
+            Assert.Equal("edgE", search.Text);
+            Assert.Equal(2, repos.Source.Count);
+            Assert.Collection(repos.Source.ToList().Cast<string>(),
+                row => Assert.Contains("edge-api", row),
+                row => Assert.Contains("core-edge-worker", row));
+
+            app.Keyboard.RaiseKeyDownEvent(Key.Backspace);
+            Assert.Equal("edg", search.Text);
+            Assert.Equal(3, repos.Source.Count);
+            app.Keyboard.RaiseKeyDownEvent(Key.Z);
+            Assert.Equal(0, repos.Source.Count);
+            Assert.Null(repos.SelectedItem);
+            Assert.Equal("No repos match the search.", details.Text);
+
+            app.Keyboard.RaiseKeyDownEvent(Key.Esc);
+            Assert.Same(window, app.TopRunnableView);
+            Assert.Equal("Type to search", search.Text);
+            Assert.Equal(5, repos.Source.Count);
+
+            app.Keyboard.RaiseKeyDownEvent(Key.E);
+            app.Keyboard.RaiseKeyDownEvent(Key.Backspace);
+            Assert.Equal("Type to search", search.Text);
+            Assert.Equal(5, repos.Source.Count);
+        }
+        finally
+        {
+            app.End(session);
+        }
+    }
+
+    [Fact]
+    public async Task RepoSearch_ShouldKeepHiddenMarksOutOfBulkActions()
+    {
+        using var temp = new TempDirectory();
+        var store = new RepoListStore(temp.Combine("repos.json"));
+        var ct = TestContext.Current.CancellationToken;
+        await store.UpdateAsync(list => list
+            .Add(temp.Combine("billing"))
+            .Add(temp.Combine("edge-api"))
+            .Add(temp.Combine("edge-worker")), ct);
+        using var app = Application.Create().Init(DriverRegistry.Names.ANSI);
+        using var window = new MainWindow(app, store);
+        var session = Assert.IsType<SessionToken>(app.Begin(window));
+        try
+        {
+            app.Keyboard.RaiseKeyDownEvent(Key.Space); // mark billing before it is hidden
+            app.Keyboard.RaiseKeyDownEvent(Key.E);
+            app.Keyboard.RaiseKeyDownEvent(Key.D);
+            app.Keyboard.RaiseKeyDownEvent(Key.Space); // mark edge-api
+            app.Keyboard.RaiseKeyDownEvent(Key.CursorDown);
+            app.Keyboard.RaiseKeyDownEvent(Key.Space); // mark edge-worker
+            app.Keyboard.RaiseKeyDownEvent(Key.F4);
+        }
+        finally
+        {
+            app.End(session);
+        }
+
+        var repos = (await store.LoadAsync(ct)).Repos;
+        Assert.Equal([true, false, false], repos.Select(repo => repo.Enabled));
+    }
+
+    [Fact]
+    public async Task RepoSearch_ShouldNotTurnUnmarkedMatchesIntoSyncTargets()
+    {
+        using var temp = new TempDirectory();
+        var store = new RepoListStore(temp.Combine("repos.json"));
+        var ct = TestContext.Current.CancellationToken;
+        await store.UpdateAsync(list => list
+            .Add(temp.Combine("billing"))
+            .Add(temp.Combine("edge-api"))
+            .Add(temp.Combine("edge-disabled"))
+            .Add(temp.Combine("edge-worker"))
+            .SetEnabled(temp.Combine("edge-disabled"), false), ct);
+        using var app = Application.Create().Init(DriverRegistry.Names.ANSI);
+        using var window = new MainWindow(app, store);
+        var session = Assert.IsType<SessionToken>(app.Begin(window));
+        try
+        {
+            app.Keyboard.RaiseKeyDownEvent(Key.Space); // mark billing before it is hidden
+            app.Keyboard.RaiseKeyDownEvent(Key.E);
+            app.Keyboard.RaiseKeyDownEvent(Key.D);
+            Assert.Empty(window.GetMarkedReposForSync());
+
+            app.Keyboard.RaiseKeyDownEvent(Key.Space); // mark edge-api
+            app.Keyboard.RaiseKeyDownEvent(Key.CursorDown);
+            app.Keyboard.RaiseKeyDownEvent(Key.Space); // mark disabled repo
+            Assert.Equal("edge-api", Assert.Single(window.GetMarkedReposForSync()).Name);
+        }
+        finally
+        {
+            app.End(session);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Quit_ShouldUseCtrlCInsteadOfEscape(bool focusGroups)
+    {
+        using var temp = new TempDirectory();
+        using var app = Application.Create().Init(DriverRegistry.Names.ANSI);
+        app.Screen = new Rectangle(0, 0, 180, 30);
+        using var window = new MainWindow(app, new RepoListStore(temp.Combine("repos.json")));
+        var session = Assert.IsType<SessionToken>(app.Begin(window));
+        try
+        {
+            app.LayoutAndDraw(true);
+            Assert.DoesNotContain("Backspace", app.ToString());
+            Assert.Matches(@"Esc\s+Clear search[^\r\n]*Ctrl\+C\s+Quit", app.ToString());
+
+            if (focusGroups)
+            {
+                app.Keyboard.RaiseKeyDownEvent(Key.Tab);
+            }
+
+            app.Keyboard.RaiseKeyDownEvent(Key.Esc);
+            Assert.False(window.StopRequested);
+
+            app.Keyboard.RaiseKeyDownEvent(Key.C.WithCtrl);
+            Assert.True(window.StopRequested);
+        }
+        finally
+        {
+            if (window.IsRunning)
+            {
+                app.End(session);
+            }
+        }
     }
 
     [Fact]
