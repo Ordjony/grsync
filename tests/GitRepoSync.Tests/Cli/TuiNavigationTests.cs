@@ -315,31 +315,34 @@ public sealed class TuiNavigationTests
     }
 
     [Fact]
-    public async Task RepoSearch_ShouldNotTurnUnmarkedMatchesIntoSyncTargets()
+    public async Task SyncGroup_ShouldTargetEnabledReposInSelectedGroup_RegardlessOfSearchOrMarks()
     {
         using var temp = new TempDirectory();
         var store = new RepoListStore(temp.Combine("repos.json"));
         var ct = TestContext.Current.CancellationToken;
         await store.UpdateAsync(list => list
-            .Add(temp.Combine("billing"))
-            .Add(temp.Combine("edge-api"))
-            .Add(temp.Combine("edge-disabled"))
-            .Add(temp.Combine("edge-worker"))
+            .Add(temp.Combine("billing"), groups: ["work"])
+            .Add(temp.Combine("edge-api"), groups: ["work"])
+            .Add(temp.Combine("edge-disabled"), groups: ["work"])
+            .Add(temp.Combine("edge-tools"))
+            .Add(temp.Combine("local"))
             .SetEnabled(temp.Combine("edge-disabled"), false), ct);
         using var app = Application.Create().Init(DriverRegistry.Names.ANSI);
         using var window = new MainWindow(app, store);
         var session = Assert.IsType<SessionToken>(app.Begin(window));
         try
         {
-            app.Keyboard.RaiseKeyDownEvent(Key.Space); // mark billing before it is hidden
             app.Keyboard.RaiseKeyDownEvent(Key.E);
             app.Keyboard.RaiseKeyDownEvent(Key.D);
-            Assert.Empty(window.GetMarkedReposForSync());
+            app.Keyboard.RaiseKeyDownEvent(Key.Space); // mark edge-api; billing and local are hidden
+            Assert.Equal(["billing", "edge-api", "edge-tools", "local"], window.GetGroupReposForSync().Select(repo => repo.Name));
 
-            app.Keyboard.RaiseKeyDownEvent(Key.Space); // mark edge-api
-            app.Keyboard.RaiseKeyDownEvent(Key.CursorDown);
-            app.Keyboard.RaiseKeyDownEvent(Key.Space); // mark disabled repo
-            Assert.Equal("edge-api", Assert.Single(window.GetMarkedReposForSync()).Name);
+            app.Keyboard.RaiseKeyDownEvent(Key.Tab);
+            app.Keyboard.RaiseKeyDownEvent(Key.CursorDown); // No groups
+            Assert.Equal(["edge-tools", "local"], window.GetGroupReposForSync().Select(repo => repo.Name));
+
+            app.Keyboard.RaiseKeyDownEvent(Key.CursorDown); // work
+            Assert.Equal(["billing", "edge-api"], window.GetGroupReposForSync().Select(repo => repo.Name));
         }
         finally
         {
@@ -361,6 +364,7 @@ public sealed class TuiNavigationTests
         {
             app.LayoutAndDraw(true);
             Assert.DoesNotContain("Backspace", app.ToString());
+            Assert.Matches(@"F5\s+Sync group", app.ToString());
             Assert.Matches(@"Esc\s+Clear search[^\r\n]*Ctrl\+C\s+Quit", app.ToString());
 
             if (focusGroups)

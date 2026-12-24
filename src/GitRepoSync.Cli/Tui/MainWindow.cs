@@ -142,7 +142,7 @@ internal sealed class MainWindow : Window
         AppShortcut(Key.F2, "Add", ShowAddDialog),
         AppShortcut(Key.F3, "Edit", ShowEditDialog),
         AppShortcut(Key.F4, "On/Off", ToggleSelected),
-        AppShortcut(Key.F5, "Sync marked", () => StartSync(GetMarkedReposForSync())),
+        AppShortcut(Key.F5, "Sync group", () => StartSync(GetGroupReposForSync())),
         AppShortcut(Key.F6, "Sync repo", SyncSelectedRepo),
         AppShortcut(Key.Delete, "Remove", RemoveSelected),
         new(Key.Tab, "Switch pane", SwitchPane),
@@ -288,12 +288,9 @@ internal sealed class MainWindow : Window
     private void RefreshRepos()
     {
         var selectedPath = SelectedRepo?.Path;
-        var group = SelectedGroup;
-        var showUngrouped = IsNoGroupsSelected;
 
-        _visibleRepos = _list.Repos
-            .Where(repo => (showUngrouped ? repo.Groups.Count == 0 : group is null || repo.IsInGroup(group))
-                && repo.Name.Contains(_repoQuery, StringComparison.OrdinalIgnoreCase))
+        _visibleRepos = GetReposInSelectedGroup()
+            .Where(repo => repo.Name.Contains(_repoQuery, StringComparison.OrdinalIgnoreCase))
             .ToList();
         _markedPaths.IntersectWith(_visibleRepos.Select(repo => repo.Path));
         _repoNameWidth = _visibleRepos.Select(repo => repo.Name.Length).DefaultIfEmpty(4).Max();
@@ -465,8 +462,18 @@ internal sealed class MainWindow : Window
         }
     }
 
-    internal IReadOnlyList<RepoEntry> GetMarkedReposForSync() =>
-        _list.Repos.Where(repo => repo.Enabled && _markedPaths.Contains(repo.Path)).ToList();
+    private IEnumerable<RepoEntry> GetReposInSelectedGroup()
+    {
+        if (IsNoGroupsSelected)
+        {
+            return _list.Repos.Where(repo => repo.Groups.Count == 0);
+        }
+
+        return SelectedGroup is { } group ? _list.Repos.Where(repo => repo.IsInGroup(group)) : _list.Repos;
+    }
+
+    internal IReadOnlyList<RepoEntry> GetGroupReposForSync() =>
+        GetReposInSelectedGroup().Where(repo => repo.Enabled).ToList();
 
     private void SyncSelectedRepo()
     {
