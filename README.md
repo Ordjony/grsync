@@ -18,6 +18,7 @@ grsync add ~/dotfiles --name dots                  # name defaults to the folder
 grsync add ~/src/some-repo --branch main           # pull only while main is checked out
 grsync scan ~/src                                  # add repos in immediate subfolders
 grsync scan ~/src --recursive                      # also scan deeper subfolders (-r)
+grsync scan ~/src --group work --branch main       # set the group (-g) and branch (-b) for new entries
 grsync list [--group work]                         # show repos
 grsync group add dots home                         # put a repo in more groups
 grsync group remove my-repo ui
