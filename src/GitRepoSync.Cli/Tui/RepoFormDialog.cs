@@ -12,7 +12,7 @@ internal sealed record RepoFormValues(string Path, string? Name, IReadOnlyList<s
 /// <summary>
 /// Asks for a repo's path, name, groups and branch; a field passed as null is left out of the form.
 /// </summary>
-internal sealed class RepoFormDialog(IApplication app, string title, string? path, string? name, string groups, string branch)
+internal sealed class RepoFormDialog(IApplication app, string title, string? path, string? name, string groups, string branch, bool batch = false)
 {
     private const int FieldWidth = 60;
 
@@ -26,8 +26,10 @@ internal sealed class RepoFormDialog(IApplication app, string title, string? pat
 
         var pathField = path is null ? null : AddField(dialog, "Path", path, ref previous);
         var nameField = name is null ? null : AddField(dialog, "Name (optional)", name, ref previous);
-        var groupsField = AddField(dialog, "Groups (space separated)", groups, ref previous);
-        var branchField = AddField(dialog, "Branch (optional; other branches are only fetched)", branch, ref previous);
+        var groupsLabel = batch ? "Add groups (space separated; keeps existing groups)" : "Groups (space separated)";
+        var branchLabel = batch ? "Set branch (leave blank to keep existing)" : "Branch (optional; other branches are only fetched)";
+        var groupsField = AddField(dialog, groupsLabel, groups, ref previous);
+        var branchField = AddField(dialog, branchLabel, branch, ref previous);
 
         dialog.AddButton(new Button { Title = "_Cancel" });
         dialog.AddButton(new Button { Title = "_Ok" });
