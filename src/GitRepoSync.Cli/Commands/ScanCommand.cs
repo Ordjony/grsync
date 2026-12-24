@@ -12,7 +12,9 @@ internal static class ScanCommand
     {
         var path = new Argument<string>("path") { Description = "Folder containing repositories to add." };
         var recursive = new Option<bool>("--recursive", "-r") { Description = "Scan all levels of subfolders." };
-        var command = new Command("scan", "Find git repositories in subfolders and add them to the list.") { path, recursive };
+        var group = new Option<string?>("--group", "-g") { Description = "Group to put newly added repos in.", HelpName = "group" };
+        var branch = new Option<string?>("--branch", "-b") { Description = "Only pull newly added repos while this branch is checked out.", HelpName = "branch" };
+        var command = new Command("scan", "Find git repositories in subfolders and add them to the list.") { path, recursive, group, branch };
         command.SetAction(CommandContext.Handle(async (context, parseResult, cancellationToken) =>
         {
             var input = parseResult.GetRequiredValue(path);
@@ -38,6 +40,9 @@ internal static class ScanCommand
                 return ExitCodes.Success;
             }
 
+            var groupName = parseResult.GetValue(group);
+            string[] groups = groupName is null ? [] : [groupName];
+            var branchName = parseResult.GetValue(branch);
             var added = new List<RepoEntry>();
             await context.Store.UpdateAsync(list =>
             {
@@ -60,7 +65,7 @@ internal static class ScanCommand
                     }
 
                     // Keep folder names ending in whitespace intact through RepoPath.Normalize.
-                    list = list.Add(repoPath + Path.DirectorySeparatorChar, name);
+                    list = list.Add(repoPath + Path.DirectorySeparatorChar, name, groups, branchName);
                     added.Add(list.Repos[^1]);
                 }
 

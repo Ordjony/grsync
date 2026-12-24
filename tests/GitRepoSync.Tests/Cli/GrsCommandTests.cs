@@ -85,26 +85,39 @@ public sealed class GrsCommandTests : IAsyncLifetime
         Assert.Equal(deeper, list.Find("repo-2").Path);
     }
 
-    [Fact]
-    public async Task Scan_ShouldAddOnlyMissingRepository_WhenOneIsAlreadyListed()
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("projects", null, "--group", "projects")]
+    [InlineData(null, "develop", "-b", "develop")]
+    [InlineData("projects", "develop", "-g", "projects", "--branch", "develop")]
+    public async Task Scan_ShouldApplyOptionsOnlyToNewRepositories(string? group, string? branch, params string[] options)
     {
         var root = Path.Join(_sandbox.Root, "scan");
         var existing = Path.Join(root, "existing");
-        var missing = Path.Join(root, "missing");
+        var first = Path.Join(root, "first");
+        var second = Path.Join(root, "second");
         await _sandbox.GitAsync(_sandbox.Root, "init", existing);
-        await _sandbox.GitAsync(_sandbox.Root, "init", missing);
-        var add = await RunAsync("add", existing, "--name", "saved", "--group", "work");
+        await _sandbox.GitAsync(_sandbox.Root, "init", first);
+        await _sandbox.GitAsync(_sandbox.Root, "init", second);
+        var add = await RunAsync("add", existing, "--name", "saved", "--group", "work", "--branch", "main");
         var store = new RepoListStore(_configPath);
 
         Assert.Equal(0, add.ExitCode);
         Assert.Equal(existing, Assert.Single((await store.LoadAsync(Token)).Repos).Path);
 
-        var scan = await RunAsync("scan", root);
+        var scan = await RunAsync(["scan", root, .. options]);
         var list = await store.LoadAsync(Token);
 
         Assert.Equal(0, scan.ExitCode);
-        Assert.Equal([existing, missing], list.Repos.Select(repo => repo.Path).Order(RepoPath.Comparer));
-        Assert.Equal(["work"], list.Find("saved").Groups);
+        Assert.Equal([existing, first, second], list.Repos.Select(repo => repo.Path).Order(RepoPath.Comparer));
+        var saved = list.Find("saved");
+        Assert.Equal(["work"], saved.Groups);
+        Assert.Equal("main", saved.Branch);
+        Assert.All(list.Repos.Where(repo => repo.Path != existing), repo =>
+        {
+            Assert.Equal(group is null ? [] : [group], repo.Groups);
+            Assert.Equal(branch, repo.Branch);
+        });
     }
 
     [Fact]
