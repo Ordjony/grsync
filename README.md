@@ -93,3 +93,14 @@ Requires the .NET 11 SDK.
 dotnet test
 dotnet pack src/GitRepoSync.Cli -c Release -o artifacts/nupkg
 ```
+
+### Native AOT
+
+Publish a standalone executable for your platform with the [.NET Native AOT prerequisites](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/#prerequisites) installed. This example targets Linux x64. Use the runtime identifier for your platform.
+
+```sh
+dotnet publish src/GitRepoSync.Cli -c Release -r linux-x64 -p:PublishAot=true -o artifacts/native/linux-x64
+./artifacts/native/linux-x64/grsync --version
+```
+
+The native executable includes the .NET runtime. The standard `dotnet pack` command builds the framework-dependent NuGet tool package.
