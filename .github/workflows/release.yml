@@ -28,6 +28,95 @@ jobs:
           path: artifacts/nupkg/Ordjony.GRSync.${{ env.VERSION }}.nupkg
           if-no-files-found: error
 
+  native:
+    name: Build native app (${{ matrix.rid }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            rid: win-x64
+            executable: grsync.exe
+            extension: zip
+          - os: ubuntu-24.04
+            rid: linux-x64
+            executable: grsync
+            extension: tar.gz
+          - os: macos-15
+            rid: osx-arm64
+            executable: grsync
+            extension: tar.gz
+    runs-on: ${{ matrix.os }}
+    env:
+      RID: ${{ matrix.rid }}
+      EXECUTABLE: ${{ matrix.executable }}
+      ARCHIVE: grsync-${{ matrix.rid }}.${{ matrix.extension }}
+    steps:
+      - uses: actions/checkout@v6.0.3
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Install Linux Native AOT prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev
+      - name: Publish native app
+        shell: bash
+        run: dotnet publish src/GitRepoSync.Cli -c Release -r "$RID" -p:PublishAot=true -p:Version="${GITHUB_REF_NAME#v}" -o artifacts/native
+      - name: Smoke test native app
+        shell: bash
+        run: ./artifacts/native/"$EXECUTABLE" --version
+      - name: Archive Windows executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -LiteralPath "artifacts/native/$env:EXECUTABLE" -DestinationPath "artifacts/$env:ARCHIVE"
+      - name: Archive Linux or macOS executable
+        if: runner.os != 'Windows'
+        shell: bash
+        run: tar -czf "artifacts/$ARCHIVE" -C artifacts/native "$EXECUTABLE"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: native-${{ matrix.rid }}
+          path: artifacts/${{ env.ARCHIVE }}
+          if-no-files-found: error
+
+  github-release:
+    needs: [pack, native]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Publish GitHub release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          shopt -s failglob
+          assets=(
+            artifacts/grsync-win-x64.zip
+            artifacts/grsync-linux-x64.tar.gz
+            artifacts/grsync-osx-arm64.tar.gz
+            artifacts/*.nupkg
+          )
+          if existing_assets=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'); then
+            missing_assets=()
+            for asset in "${assets[@]}"; do
+              if ! grep -Fxq -- "${asset##*/}" <<< "$existing_assets"; then
+                missing_assets+=("$asset")
+              fi
+            done
+            if (( ${#missing_assets[@]} )); then
+              gh release upload "$GITHUB_REF_NAME" "${missing_assets[@]}" --repo "$GITHUB_REPOSITORY"
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          fi
+
   publish:
     needs: pack
     runs-on: ubuntu-latest
