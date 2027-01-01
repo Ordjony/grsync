@@ -1,5 +1,5 @@
 using System.Collections.ObjectModel;
-using System.Globalization;
+using System.Text;
 using GitRepoSync.Cli.Commands;
 using GitRepoSync.Core.Git;
 using GitRepoSync.Core.Repos;
@@ -7,6 +7,7 @@ using GitRepoSync.Core.Sync;
 using Terminal.Gui.App;
 using Terminal.Gui.Drawing;
 using Terminal.Gui.Input;
+using Terminal.Gui.Text;
 using Terminal.Gui.ViewBase;
 using Terminal.Gui.Views;
 
@@ -23,6 +24,8 @@ internal sealed class MainWindow : Window
     private const string NoGroupsLabel = "No groups";
     private const int NoGroupsIndex = 1;
     private const int DetailsHeight = 7;
+    private const int FullFooterWidth = 120;
+    private static readonly Key SearchKey = new('/');
     private static readonly Terminal.Gui.Drawing.Attribute MarkedRow = new(ColorName16.Black, ColorName16.Cyan);
     private static readonly Terminal.Gui.Drawing.Attribute FocusedMarkedRow = new(ColorName16.Black, ColorName16.BrightCyan);
 
@@ -35,16 +38,19 @@ internal sealed class MainWindow : Window
     private readonly ObservableCollection<string> _repoItems = [];
     private readonly HashSet<string> _markedPaths = new(RepoPath.Comparer);
     private readonly FrameView _reposFrame;
-    private readonly Label _repoSearch = new() { Id = RepoSearchId, X = 9, Width = Dim.Auto(), Height = 1 };
+    private readonly StatusBar _statusBar;
+    private readonly Shortcut _searchShortcut;
+    private readonly View _searchPanel = new() { Width = Dim.Fill(), Height = 2, Visible = false, CanFocus = true };
+    private readonly RepoSearchField _repoSearch = new() { Id = RepoSearchId, X = 3, Width = Dim.Fill(), Height = 1 };
     private readonly ListView _groupsView = new() { Id = GroupsListId, Width = Dim.Fill(), Height = Dim.Fill() };
     private readonly ListView _reposView = new() { Id = ReposListId, Width = Dim.Fill(), Height = Dim.Fill(), KeystrokeNavigator = null };
     private readonly Label _details = new() { Id = DetailsId, Width = Dim.Fill(), Height = Dim.Fill() };
 
     private RepoList _list = new();
     private IReadOnlyList<RepoEntry> _visibleRepos = [];
-    private string _repoQuery = string.Empty;
     private bool _syncing;
     private bool _refreshingGroups;
+    private bool _searchEdited;
     private int _repoNameWidth;
 
     public MainWindow(IApplication app, RepoListStore store)
@@ -63,23 +69,17 @@ internal sealed class MainWindow : Window
         _reposFrame = new FrameView
         {
             X = Pos.Right(groupsFrame),
+            HotKeySpecifier = new Rune('\uffff'), // Treat underscores in the query as literal text.
             Width = Dim.Fill(),
             Height = Dim.Fill(Dim.Absolute(DetailsHeight + 1)),
         };
-        var statusBar = CreateStatusBar();
-        var repoToolbar = new View { Width = Dim.Fill(), Height = 1 };
-        repoToolbar.Add(new Label { X = 1, Text = "Search:" }, _repoSearch);
-        _repoSearch.GettingAttributeForRole += (_, args) =>
-        {
-            if (!args.Handled && args.Role == VisualRole.Normal && _repoQuery.Length > 0)
-            {
-                args.Result = repoToolbar.GetAttributeForRole(VisualRole.Focus);
-                args.Handled = true;
-            }
-        };
-        var repoDivider = new Line { Y = Pos.Bottom(repoToolbar), Length = Dim.Fill() };
-        _reposView.Y = Pos.Bottom(repoDivider);
-        _reposFrame.Add(repoToolbar, repoDivider, _reposView);
+        _searchShortcut = new Shortcut(SearchKey, "Search", () => RunWhenOnTop(ToggleRepoSearch));
+        _statusBar = CreateStatusBar();
+        ViewportChanged += (_, _) => UpdateFooterVisibility();
+        _statusBar.SubViewLayout += (_, _) => LayoutVisibleShortcuts();
+        _reposFrame.ViewportChanged += (_, _) => UpdateReposTitle();
+        _searchPanel.Add(new Label { X = 1, Text = "/" }, _repoSearch, new Line { Y = 1, Length = Dim.Fill() });
+        _reposFrame.Add(_searchPanel, _reposView);
 
         var detailsFrame = new FrameView
         {
@@ -110,22 +110,82 @@ internal sealed class MainWindow : Window
                     : MarkedRow;
             }
         };
-        _reposView.KeyDown += (_, key) => HandleRepoKey(key);
-
-        Add(groupsFrame, _reposFrame, detailsFrame, statusBar);
-
-        var titleStyle = _reposFrame.GetAttributeForRole(VisualRole.Focus);
-        repoToolbar.SetScheme(new Scheme
+        _reposView.KeyDown += (_, key) =>
         {
-            Normal = titleStyle,
-            Disabled = new(titleStyle.Foreground, titleStyle.Background, TextStyle.Faint),
-            Focus = new(titleStyle.Background, titleStyle.Foreground),
-        });
+            if (!ReferenceEquals(_app.TopRunnableView, this))
+            {
+                return;
+            }
+
+            if (key == Key.Space)
+            {
+                ToggleMark();
+                key.Handled = true;
+            }
+            else if (key == Key.Enter && _repoSearch.Text.Length > 0)
+            {
+                ClearRepoSearch();
+                key.Handled = true;
+            }
+        };
+        _repoSearch.TextChanged += (_, _) =>
+        {
+            _searchEdited = true;
+            RefreshRepos();
+        };
+        _repoSearch.HasFocusChanged += (_, args) =>
+        {
+            if (_searchPanel.Visible && !_repoSearch.HasFocus && args.NewFocused is not null)
+            {
+                SetSearchPanelVisible(false);
+            }
+        };
+        _repoSearch.KeyDown += (_, key) =>
+        {
+            if (key == Key.Enter)
+            {
+                if (_searchEdited)
+                {
+                    FinishRepoSearch(_reposView);
+                }
+                else
+                {
+                    ClearRepoSearch();
+                }
+
+                key.Handled = true;
+            }
+            else if (key == Key.Tab)
+            {
+                SwitchPane();
+                key.Handled = true;
+            }
+            else if (key == Key.Esc)
+            {
+                ClearRepoSearch();
+                key.Handled = true;
+            }
+        };
+
+        Add(groupsFrame, _reposFrame, detailsFrame, _statusBar);
 
         Reload();
         UpdateTitle();
         _reposView.SetFocus();
+        _app.Keyboard.KeyDown += OnWindowShortcut;
     }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _app.Keyboard.KeyDown -= OnWindowShortcut;
+        }
+
+        base.Dispose(disposing);
+    }
+
+    private bool IsSearchActive => _searchPanel.Visible || _repoSearch.Text.Length > 0;
 
     private bool IsNoGroupsSelected => _groupsView.SelectedItem == NoGroupsIndex;
 
@@ -146,7 +206,7 @@ internal sealed class MainWindow : Window
         AppShortcut(Key.F6, "Sync repo", SyncSelectedRepo),
         AppShortcut(Key.Delete, "Remove", RemoveSelected),
         new(Key.Tab, "Switch pane", SwitchPane),
-        new(Key.Esc, "Clear search", () => RunWhenOnTop(ClearRepoSearch)),
+        _searchShortcut,
         new(Key.C.WithCtrl, "Quit", () => _app.RequestStop(this)),
     ]);
 
@@ -162,7 +222,12 @@ internal sealed class MainWindow : Window
 
             if (key == Key.Esc)
             {
-                ClearRepoSearch();
+                if (IsSearchActive)
+                {
+                    ClearRepoSearch();
+                }
+
+                // Escape never quits the main window.
                 return true;
             }
         }
@@ -170,59 +235,114 @@ internal sealed class MainWindow : Window
         return base.OnKeyDown(key);
     }
 
-    private void HandleRepoKey(Key key)
+    private void OnWindowShortcut(object? sender, Key key)
     {
-        if (!ReferenceEquals(_app.TopRunnableView, this))
+        if (key.Handled || !ReferenceEquals(_app.TopRunnableView, this))
         {
             return;
         }
 
-        if (key == Key.Space)
+        // Handle these before the text editor's Copy or the group's type-ahead.
+        if (key == Key.C.WithCtrl)
         {
-            ToggleMark();
+            _app.RequestStop(this);
             key.Handled = true;
         }
-        else if (TryEditRepoQuery(key))
+        else if (key == SearchKey && !_repoSearch.HasFocus)
         {
+            OpenRepoSearch();
             key.Handled = true;
         }
     }
 
-    private bool TryEditRepoQuery(Key key)
+    private void ToggleRepoSearch()
     {
-        if (key == Key.Backspace && _repoQuery.Length > 0)
+        if (IsSearchActive)
         {
-            SetRepoQuery(_repoQuery[..StringInfo.ParseCombiningCharacters(_repoQuery)[^1]]);
-            return true;
+            ClearRepoSearch();
         }
-
-        if (!key.IsCtrl && !key.IsAlt && key.AsGrapheme is { Length: > 0 } text && !text.Any(char.IsControl))
+        else
         {
-            SetRepoQuery(_repoQuery + text);
-            return true;
+            OpenRepoSearch();
         }
+    }
 
-        return false;
+    private void OpenRepoSearch()
+    {
+        _searchEdited = false;
+        SetSearchPanelVisible(true);
+        _repoSearch.SetFocus();
+        _repoSearch.ClearAllSelection();
+        _repoSearch.MoveEnd();
+    }
+
+    private void FinishRepoSearch(View target)
+    {
+        target.SetFocus();
+        SetSearchPanelVisible(false);
     }
 
     private void ClearRepoSearch()
     {
-        if (_repoQuery.Length > 0)
+        _repoSearch.Text = string.Empty;
+        FinishRepoSearch(_groupsView.HasFocus ? _groupsView : _reposView);
+    }
+
+    private void SetSearchPanelVisible(bool visible)
+    {
+        _searchPanel.Visible = visible;
+        _reposView.Y = visible ? Pos.Bottom(_searchPanel) : Pos.Absolute(0);
+        var searchActive = IsSearchActive;
+        _searchShortcut.Key = searchActive ? Key.Esc : SearchKey;
+        _searchShortcut.Title = searchActive ? "Clear search" : "Search";
+        UpdateFooterVisibility();
+        UpdateReposTitle();
+    }
+
+    private void UpdateFooterVisibility()
+    {
+        var width = Viewport.Width;
+        var compact = width is > 0 and < FullFooterWidth;
+        foreach (var shortcut in _statusBar.SubViews.OfType<Shortcut>())
         {
-            SetRepoQuery(string.Empty);
+            // Application-bound keys still work when their labels don't fit.
+            if (shortcut.BindKeyToApplication)
+            {
+                shortcut.Visible = (!compact || (width >= 70 && shortcut.Key == Key.F2))
+                    && (shortcut.Key != Key.Delete || !_searchPanel.Visible);
+            }
         }
     }
 
-    private void SetRepoQuery(string query)
+    private void LayoutVisibleShortcuts()
     {
-        _repoQuery = query;
-        RefreshRepos();
+        // StatusBar's default alignment reserves space even for hidden shortcuts.
+        View? previous = null;
+        foreach (var shortcut in _statusBar.SubViews.Where(view => view.Visible))
+        {
+            shortcut.X = previous is null ? Pos.Absolute(0) : Pos.Right(previous);
+            previous = shortcut;
+        }
+    }
+
+    private sealed class RepoSearchField : TextField
+    {
+        protected override void OnTextChanged()
+        {
+            var insertionPoint = InsertionPoint;
+            base.OnTextChanged();
+            // A separately typed accent can merge into the previous grapheme.
+            // In that case the caret belongs at the end, not one column before it.
+            if (insertionPoint > GraphemeHelper.GetGraphemeCount(Text))
+            {
+                MoveEnd();
+            }
+        }
     }
 
     private void SwitchPane()
     {
-        var target = _reposView.HasFocus ? _groupsView : _reposView;
-        target.SetFocus();
+        FinishRepoSearch(_groupsView.HasFocus ? _reposView : _groupsView);
     }
 
     private Shortcut AppShortcut(Key key, string title, Action action) =>
@@ -289,8 +409,9 @@ internal sealed class MainWindow : Window
     {
         var selectedPath = SelectedRepo?.Path;
 
+        var query = _repoSearch.Text;
         _visibleRepos = GetReposInSelectedGroup()
-            .Where(repo => repo.Name.Contains(_repoQuery, StringComparison.OrdinalIgnoreCase))
+            .Where(repo => repo.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
             .ToList();
         _markedPaths.IntersectWith(_visibleRepos.Select(repo => repo.Path));
         _repoNameWidth = _visibleRepos.Select(repo => repo.Name.Length).DefaultIfEmpty(4).Max();
@@ -303,8 +424,6 @@ internal sealed class MainWindow : Window
 
         var index = _visibleRepos.ToList().FindIndex(repo => RepoPath.Comparer.Equals(repo.Path, selectedPath));
         _reposView.SelectedItem = _visibleRepos.Count == 0 ? null : Math.Max(0, index);
-        _repoSearch.Enabled = _repoQuery.Length > 0;
-        _repoSearch.Text = _repoSearch.Enabled ? _repoQuery : "Type to search";
         UpdateReposTitle();
         RefreshDetails();
     }
@@ -325,7 +444,19 @@ internal sealed class MainWindow : Window
         UpdateReposTitle();
     }
 
-    private void UpdateReposTitle() => _reposFrame.Title = $"Repos ({_markedPaths.Count} selected, Space to mark)";
+    private void UpdateReposTitle()
+    {
+        var query = _repoSearch.Text;
+        var indicator = !_searchPanel.Visible && query.Length > 0 ? $" ‹/{query}›" : string.Empty;
+        var title = $"Repos ({_markedPaths.Count} selected, Space to mark{indicator})";
+        if (indicator.Length > 0 && _reposFrame.Viewport.Width is > 0 and var width && title.GetColumns() > width)
+        {
+            // Keep the active filter ahead of the optional marking help on narrow screens.
+            title = $"Repos ({_markedPaths.Count}){indicator}";
+        }
+
+        _reposFrame.Title = title;
+    }
 
     private string FormatRepoLine(RepoEntry repo)
     {
@@ -341,7 +472,7 @@ internal sealed class MainWindow : Window
     {
         if (SelectedRepo is not { } repo)
         {
-            _details.Text = _repoQuery.Length > 0
+            _details.Text = _repoSearch.Text.Length > 0
                 ? "No repos match the search."
                 : _list.Repos.Count == 0
                     ? $"No repos yet. Press F2 to add one.\nList file: {_store.FilePath}"
