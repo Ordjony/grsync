@@ -20,6 +20,8 @@ internal sealed class MainWindow : Window
     internal const string DetailsId = "repo-details";
 
     private const string AllReposLabel = "All repos";
+    private const string NoGroupsLabel = "No groups";
+    private const int NoGroupsIndex = 1;
     private const int DetailsHeight = 7;
     private static readonly Terminal.Gui.Drawing.Attribute MarkedRow = new(ColorName16.Black, ColorName16.Cyan);
     private static readonly Terminal.Gui.Drawing.Attribute FocusedMarkedRow = new(ColorName16.Black, ColorName16.BrightCyan);
@@ -125,7 +127,9 @@ internal sealed class MainWindow : Window
         _reposView.SetFocus();
     }
 
-    private string? SelectedGroup => _groupsView.SelectedItem is > 0 and var index && index < _groupItems.Count
+    private bool IsNoGroupsSelected => _groupsView.SelectedItem == NoGroupsIndex;
+
+    private string? SelectedGroup => _groupsView.SelectedItem is > NoGroupsIndex and var index && index < _groupItems.Count
         ? _groupItems[index]
         : null;
 
@@ -138,7 +142,7 @@ internal sealed class MainWindow : Window
         AppShortcut(Key.F2, "Add", ShowAddDialog),
         AppShortcut(Key.F3, "Edit", ShowEditDialog),
         AppShortcut(Key.F4, "On/Off", ToggleSelected),
-        AppShortcut(Key.F5, "Sync marked", () => StartSync(GetMarkedReposForSync())),
+        AppShortcut(Key.F5, "Sync group", () => StartSync(GetGroupReposForSync())),
         AppShortcut(Key.F6, "Sync repo", SyncSelectedRepo),
         AppShortcut(Key.Delete, "Remove", RemoveSelected),
         new(Key.Tab, "Switch pane", SwitchPane),
@@ -252,18 +256,20 @@ internal sealed class MainWindow : Window
     private void RefreshGroups()
     {
         var selected = SelectedGroup;
+        var showUngrouped = IsNoGroupsSelected;
 
         _refreshingGroups = true;
         try
         {
             _groupItems.Clear();
             _groupItems.Add(AllReposLabel);
+            _groupItems.Add(NoGroupsLabel);
             foreach (var group in _list.Groups)
             {
                 _groupItems.Add(group);
             }
 
-            var index = selected is null ? 0 : _groupItems.IndexOf(selected);
+            var index = showUngrouped ? NoGroupsIndex : selected is null ? 0 : _groupItems.IndexOf(selected);
             if (index < 0)
             {
                 _markedPaths.Clear();
@@ -282,11 +288,9 @@ internal sealed class MainWindow : Window
     private void RefreshRepos()
     {
         var selectedPath = SelectedRepo?.Path;
-        var group = SelectedGroup;
 
-        _visibleRepos = _list.Repos
-            .Where(repo => (group is null || repo.IsInGroup(group))
-                && repo.Name.Contains(_repoQuery, StringComparison.OrdinalIgnoreCase))
+        _visibleRepos = GetReposInSelectedGroup()
+            .Where(repo => repo.Name.Contains(_repoQuery, StringComparison.OrdinalIgnoreCase))
             .ToList();
         _markedPaths.IntersectWith(_visibleRepos.Select(repo => repo.Path));
         _repoNameWidth = _visibleRepos.Select(repo => repo.Name.Length).DefaultIfEmpty(4).Max();
@@ -341,7 +345,7 @@ internal sealed class MainWindow : Window
                 ? "No repos match the search."
                 : _list.Repos.Count == 0
                     ? $"No repos yet. Press F2 to add one.\nList file: {_store.FilePath}"
-                    : "No repos in this group.";
+                    : IsNoGroupsSelected ? "No repos without groups." : "No repos in this group.";
             return;
         }
 
@@ -458,8 +462,18 @@ internal sealed class MainWindow : Window
         }
     }
 
-    internal IReadOnlyList<RepoEntry> GetMarkedReposForSync() =>
-        _list.Repos.Where(repo => repo.Enabled && _markedPaths.Contains(repo.Path)).ToList();
+    private IEnumerable<RepoEntry> GetReposInSelectedGroup()
+    {
+        if (IsNoGroupsSelected)
+        {
+            return _list.Repos.Where(repo => repo.Groups.Count == 0);
+        }
+
+        return SelectedGroup is { } group ? _list.Repos.Where(repo => repo.IsInGroup(group)) : _list.Repos;
+    }
+
+    internal IReadOnlyList<RepoEntry> GetGroupReposForSync() =>
+        GetReposInSelectedGroup().Where(repo => repo.Enabled).ToList();
 
     private void SyncSelectedRepo()
     {

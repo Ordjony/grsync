@@ -4,12 +4,15 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>grsync</AssemblyName>
     <RootNamespace>GitRepoSync.Cli</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <PropertyGroup>
-    <PackAsTool>true</PackAsTool>
+    <PackAsTool Condition="'$(PublishAot)' != 'true'">true</PackAsTool>
+    <IsPackable Condition="'$(PublishAot)' == 'true'">false</IsPackable>
     <ToolCommandName>grsync</ToolCommandName>
     <PackageId>Ordjony.GRSync</PackageId>
+    <PackageProjectUrl>https://github.com/Ordjony/grsync</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 
