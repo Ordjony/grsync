@@ -169,10 +169,11 @@ public sealed class TuiNavigationTests
             app.Keyboard.RaiseKeyDownEvent(Key.CursorDown);
             Assert.Equal(1, groups.SelectedItem);
             Assert.Equal(hasCustomGroup ? 1 : 2, repos.Source.Count);
-            app.Keyboard.RaiseKeyDownEvent(Key.Tab);
+            app.Keyboard.RaiseKeyDownEvent(new Key('/'));
             app.Keyboard.RaiseKeyDownEvent(Key.U);
             Assert.Contains("unassigned", Assert.Single(repos.Source.ToList().Cast<string>()));
-            app.Keyboard.RaiseKeyDownEvent(Key.Esc);
+            app.Keyboard.RaiseKeyDownEvent(Key.Enter);
+            app.Keyboard.RaiseKeyDownEvent(Key.Enter);
 
             app.Iteration += (_, _) =>
             {
@@ -220,7 +221,7 @@ public sealed class TuiNavigationTests
             .Add(temp.Combine("edge-path"), name: "billing", groups: ["work", "edge"])
             .Add(temp.Combine("events"), groups: ["work"]), ct);
         using var app = Application.Create().Init(DriverRegistry.Names.ANSI);
-        app.Screen = new Rectangle(0, 0, 80, 30);
+        app.Screen = new Rectangle(0, 0, 180, 30);
         using var window = new MainWindow(app, store);
         var session = Assert.IsType<SessionToken>(app.Begin(window));
         try
@@ -228,24 +229,29 @@ public sealed class TuiNavigationTests
             var repos = Assert.IsType<ListView>(window.MostFocused);
             var reposFrame = Assert.IsType<FrameView>(repos.SuperView);
             var toolbar = reposFrame.SubViews.Single(view => view.SubViews.Any(child => child.Id == MainWindow.RepoSearchId));
-            var search = Assert.IsType<Label>(toolbar.SubViews.Single(view => view.Id == MainWindow.RepoSearchId));
-            Assert.Equal(reposFrame.GetAttributeForRole(VisualRole.Focus), toolbar.GetAttributeForRole(VisualRole.Normal));
+            var search = Assert.IsType<TextField>(toolbar.SubViews.Single(view => view.Id == MainWindow.RepoSearchId));
             app.LayoutAndDraw(true);
-            Assert.Equal(0, toolbar.Frame.Y);
-            Assert.Matches(@"Search: Type to search[^\r\n]*\r?\n[^\r\n]*─{5}", app.ToString());
+            Assert.False(toolbar.Visible);
+            Assert.Equal(0, repos.Frame.Y);
+            Assert.Matches(@"/\s+Search", app.ToString());
+            Assert.DoesNotContain("Clear search", app.ToString());
+            app.Keyboard.RaiseKeyDownEvent(Key.E); // Typing in the list does not start a search.
+            Assert.Equal(6, repos.Source!.Count);
             var details = window.SubViews.SelectMany(view => view.SubViews).OfType<Label>().Single(label => label.Id == MainWindow.DetailsId);
 
             app.Keyboard.RaiseKeyDownEvent(Key.Tab);
-            app.Keyboard.RaiseKeyDownEvent(Key.E); // Groups can use its own navigation, but must not filter repos.
-            Assert.Equal("Repos (0 selected, Space to mark)", reposFrame.Title);
-            Assert.Equal("Type to search", search.Text);
             app.Keyboard.RaiseKeyDownEvent(Key.End); // work
-            app.Keyboard.RaiseKeyDownEvent(Key.Tab);
-            Assert.Equal(5, repos.Source!.Count);
+            Assert.Equal(5, repos.Source.Count);
+            app.Keyboard.RaiseKeyDownEvent(new Key('/'));
+            Assert.True(toolbar.Visible);
+            Assert.Same(search, window.MostFocused);
+            app.LayoutAndDraw(true);
+            Assert.Equal(2, repos.Frame.Y);
+            Assert.Matches(@"Switch pane[^\r\n]*Esc\s+Clear search[^\r\n]*Ctrl\+C\s+Quit", app.ToString());
+            Assert.DoesNotMatch(@"/\s+Search", app.ToString());
 
             app.Keyboard.RaiseKeyDownEvent(Key.E);
             Assert.Equal("e", search.Text);
-            Assert.Equal(toolbar.GetAttributeForRole(VisualRole.Focus), search.GetAttributeForRole(VisualRole.Normal));
             Assert.Equal(4, repos.Source.Count);
             app.Keyboard.RaiseKeyDownEvent(Key.D);
             Assert.Equal(3, repos.Source.Count);
@@ -261,20 +267,103 @@ public sealed class TuiNavigationTests
             app.Keyboard.RaiseKeyDownEvent(Key.Backspace);
             Assert.Equal("edg", search.Text);
             Assert.Equal(3, repos.Source.Count);
-            app.Keyboard.RaiseKeyDownEvent(Key.Z);
+            app.Keyboard.RaiseKeyDownEvent(Key.CursorLeft);
+            app.Keyboard.RaiseKeyDownEvent(Key.Space);
+            app.Keyboard.RaiseKeyDownEvent(new Key('/'));
+            Assert.Equal("ed /g", search.Text);
+            Assert.Equal("Repos (0 selected, Space to mark)", reposFrame.Title);
             Assert.Equal(0, repos.Source.Count);
             Assert.Null(repos.SelectedItem);
             Assert.Equal("No repos match the search.", details.Text);
 
             app.Keyboard.RaiseKeyDownEvent(Key.Esc);
             Assert.Same(window, app.TopRunnableView);
-            Assert.Equal("Type to search", search.Text);
+            Assert.Empty(search.Text);
+            Assert.False(toolbar.Visible);
+            Assert.Same(repos, window.MostFocused);
             Assert.Equal(5, repos.Source.Count);
 
-            app.Keyboard.RaiseKeyDownEvent(Key.E);
+            app.Keyboard.RaiseKeyDownEvent(new Key('/'));
+            app.Keyboard.RaiseKeyDownEvent(Key.B);
+            app.Keyboard.RaiseKeyDownEvent(Key.Enter);
+            Assert.Same(repos, window.MostFocused);
+            Assert.False(toolbar.Visible);
+            app.LayoutAndDraw(true);
+            Assert.Equal(0, repos.Frame.Y);
+            Assert.Contains("Repos (0 selected, Space to mark ‹/b›)", app.ToString());
+            Assert.Matches(@"Esc\s+Clear search", app.ToString());
+            Assert.DoesNotMatch(@"/\s+Search", app.ToString());
+            Assert.Contains("billing", Assert.Single(repos.Source.ToList().Cast<string>()));
+
+            app.Keyboard.RaiseKeyDownEvent(Key.Space);
+            Assert.Equal("Repos (1 selected, Space to mark ‹/b›)", reposFrame.Title);
+            app.Keyboard.RaiseKeyDownEvent(new Key('/'));
+            Assert.Same(search, window.MostFocused);
+            Assert.Equal("b", search.Text);
+            Assert.Equal(0, search.SelectedLength);
+            app.Keyboard.RaiseKeyDownEvent(Key.I);
+            Assert.Equal("bi", search.Text);
+            app.Keyboard.RaiseKeyDownEvent(Key.Enter);
+            Assert.Equal("Repos (1 selected, Space to mark ‹/bi›)", reposFrame.Title);
+            app.Keyboard.RaiseKeyDownEvent(new Key('/'));
             app.Keyboard.RaiseKeyDownEvent(Key.Backspace);
-            Assert.Equal("Type to search", search.Text);
+            Assert.Equal("Repos (1 selected, Space to mark)", reposFrame.Title);
+            app.Keyboard.RaiseKeyDownEvent(Key.Tab);
+            Assert.Equal(MainWindow.GroupsListId, window.MostFocused?.Id);
+            Assert.False(toolbar.Visible);
+            Assert.Equal("Repos (1 selected, Space to mark ‹/b›)", reposFrame.Title);
+            Assert.Single(repos.Source.ToList());
+            app.Keyboard.RaiseKeyDownEvent(Key.Esc);
+            Assert.Equal(MainWindow.GroupsListId, window.MostFocused?.Id);
+            Assert.Equal("Repos (1 selected, Space to mark)", reposFrame.Title);
             Assert.Equal(5, repos.Source.Count);
+            app.LayoutAndDraw(true);
+            Assert.Matches(@"/\s+Search", app.ToString());
+            Assert.DoesNotContain("Clear search", app.ToString());
+        }
+        finally
+        {
+            app.End(session);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RepoSearch_ShouldClearOnEnterWithoutMoreInput(bool reopenSearch)
+    {
+        using var temp = new TempDirectory();
+        var store = new RepoListStore(temp.Combine("repos.json"));
+        await store.UpdateAsync(list => list.Add(temp.Combine("billing")).Add(temp.Combine("edge")),
+            TestContext.Current.CancellationToken);
+        using var app = Application.Create().Init(DriverRegistry.Names.ANSI);
+        using var window = new MainWindow(app, store);
+        var session = Assert.IsType<SessionToken>(app.Begin(window));
+        try
+        {
+            var repos = Assert.IsType<ListView>(window.MostFocused);
+            var frame = Assert.IsType<FrameView>(repos.SuperView);
+            app.Keyboard.RaiseKeyDownEvent(new Key('/'));
+            var search = Assert.IsType<TextField>(window.MostFocused);
+            app.Keyboard.RaiseKeyDownEvent(Key.B);
+            app.Keyboard.RaiseKeyDownEvent(Key.Enter);
+            Assert.Single(repos.Source!.ToList());
+            Assert.Contains("‹/b›", frame.Title);
+
+            if (reopenSearch)
+            {
+                app.Keyboard.RaiseKeyDownEvent(new Key('/'));
+                Assert.Same(search, window.MostFocused);
+                Assert.Equal("b", search.Text);
+                Assert.Equal(0, search.SelectedLength);
+            }
+
+            app.Keyboard.RaiseKeyDownEvent(Key.Enter);
+            Assert.Same(repos, window.MostFocused);
+            Assert.False(search.SuperView!.Visible);
+            Assert.Empty(search.Text);
+            Assert.DoesNotContain("‹/b›", frame.Title);
+            Assert.Equal(2, repos.Source.Count);
         }
         finally
         {
@@ -298,8 +387,10 @@ public sealed class TuiNavigationTests
         try
         {
             app.Keyboard.RaiseKeyDownEvent(Key.Space); // mark billing before it is hidden
+            app.Keyboard.RaiseKeyDownEvent(new Key('/'));
             app.Keyboard.RaiseKeyDownEvent(Key.E);
             app.Keyboard.RaiseKeyDownEvent(Key.D);
+            app.Keyboard.RaiseKeyDownEvent(Key.Enter);
             app.Keyboard.RaiseKeyDownEvent(Key.Space); // mark edge-api
             app.Keyboard.RaiseKeyDownEvent(Key.CursorDown);
             app.Keyboard.RaiseKeyDownEvent(Key.Space); // mark edge-worker
@@ -332,8 +423,10 @@ public sealed class TuiNavigationTests
         var session = Assert.IsType<SessionToken>(app.Begin(window));
         try
         {
+            app.Keyboard.RaiseKeyDownEvent(new Key('/'));
             app.Keyboard.RaiseKeyDownEvent(Key.E);
             app.Keyboard.RaiseKeyDownEvent(Key.D);
+            app.Keyboard.RaiseKeyDownEvent(Key.Enter);
             app.Keyboard.RaiseKeyDownEvent(Key.Space); // mark edge-api; billing and local are hidden
             Assert.Equal(["billing", "edge-api", "edge-tools", "local"], window.GetGroupReposForSync().Select(repo => repo.Name));
 
@@ -365,7 +458,8 @@ public sealed class TuiNavigationTests
             app.LayoutAndDraw(true);
             Assert.DoesNotContain("Backspace", app.ToString());
             Assert.Matches(@"F5\s+Sync group", app.ToString());
-            Assert.Matches(@"Esc\s+Clear search[^\r\n]*Ctrl\+C\s+Quit", app.ToString());
+            Assert.DoesNotContain("Clear search", app.ToString());
+            Assert.Matches(@"Switch pane[^\r\n]*/\s+Search[^\r\n]*Ctrl\+C\s+Quit", app.ToString());
 
             if (focusGroups)
             {
