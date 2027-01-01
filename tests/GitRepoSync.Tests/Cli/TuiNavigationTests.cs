@@ -229,7 +229,7 @@ public sealed class TuiNavigationTests
             var repos = Assert.IsType<ListView>(window.MostFocused);
             var reposFrame = Assert.IsType<FrameView>(repos.SuperView);
             var toolbar = reposFrame.SubViews.Single(view => view.SubViews.Any(child => child.Id == MainWindow.RepoSearchId));
-            var search = Assert.IsType<TextField>(toolbar.SubViews.Single(view => view.Id == MainWindow.RepoSearchId));
+            var search = Assert.IsAssignableFrom<TextField>(toolbar.SubViews.Single(view => view.Id == MainWindow.RepoSearchId));
             app.LayoutAndDraw(true);
             Assert.False(toolbar.Visible);
             Assert.Equal(0, repos.Frame.Y);
@@ -344,7 +344,7 @@ public sealed class TuiNavigationTests
             var repos = Assert.IsType<ListView>(window.MostFocused);
             var frame = Assert.IsType<FrameView>(repos.SuperView);
             app.Keyboard.RaiseKeyDownEvent(new Key('/'));
-            var search = Assert.IsType<TextField>(window.MostFocused);
+            var search = Assert.IsAssignableFrom<TextField>(window.MostFocused);
             app.Keyboard.RaiseKeyDownEvent(Key.B);
             app.Keyboard.RaiseKeyDownEvent(Key.Enter);
             Assert.Single(repos.Source!.ToList());
@@ -368,6 +368,129 @@ public sealed class TuiNavigationTests
         finally
         {
             app.End(session);
+        }
+    }
+
+    [Theory]
+    [InlineData(60)]
+    [InlineData(80)]
+    [InlineData(100)]
+    [InlineData(120)]
+    public async Task RepoSearch_ShouldRemainDiscoverableOnNarrowTerminals(int width)
+    {
+        using var temp = new TempDirectory();
+        var store = new RepoListStore(temp.Combine("repos.json"));
+        await store.UpdateAsync(list => list.Add(temp.Combine("edge-api")).Add(temp.Combine("billing")),
+            TestContext.Current.CancellationToken);
+        using var app = Application.Create().Init(DriverRegistry.Names.ANSI);
+        app.Screen = new Rectangle(0, 0, width, 24);
+        using var window = new MainWindow(app, store);
+        var session = Assert.IsType<SessionToken>(app.Begin(window));
+        try
+        {
+            app.LayoutAndDraw(true);
+            Assert.Matches(@"/\s+Search[^\r\n]*Ctrl\+C\s+Quit", app.ToString());
+            app.Keyboard.RaiseKeyDownEvent(new Key('/'));
+            app.LayoutAndDraw(true);
+            Assert.Matches(@"Esc\s+Clear search[^\r\n]*Ctrl\+C\s+Quit", app.ToString());
+            app.Keyboard.RaiseKeyDownEvent(Key.E);
+            app.Keyboard.RaiseKeyDownEvent(Key.D);
+            app.Keyboard.RaiseKeyDownEvent(Key.Enter);
+            app.LayoutAndDraw(true);
+            Assert.Contains("‹/ed›", app.ToString());
+            Assert.Matches(@"Esc\s+Clear search[^\r\n]*Ctrl\+C\s+Quit", app.ToString());
+
+            app.Keyboard.RaiseKeyDownEvent(Key.F4);
+            Assert.False((await store.LoadAsync(TestContext.Current.CancellationToken)).Repos[0].Enabled);
+        }
+        finally
+        {
+            app.End(session);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RepoSearch_ShouldCloseButKeepFilter_WhenFocusLeavesEditor(bool focusGroups)
+    {
+        using var temp = new TempDirectory();
+        var store = new RepoListStore(temp.Combine("repos.json"));
+        await store.UpdateAsync(list => list.Add(temp.Combine("edge")).Add(temp.Combine("billing")),
+            TestContext.Current.CancellationToken);
+        using var app = Application.Create().Init(DriverRegistry.Names.ANSI);
+        using var window = new MainWindow(app, store);
+        var session = Assert.IsType<SessionToken>(app.Begin(window));
+        try
+        {
+            var repos = Assert.IsType<ListView>(window.MostFocused);
+            var groups = window.SubViews.SelectMany(view => view.SubViews).OfType<ListView>()
+                .Single(view => view.Id == MainWindow.GroupsListId);
+            app.Keyboard.RaiseKeyDownEvent(new Key('/'));
+            var search = Assert.IsAssignableFrom<TextField>(window.MostFocused);
+            app.Keyboard.RaiseKeyDownEvent(Key.E);
+            if (focusGroups)
+            {
+                groups.SetFocus(); // Same focus transition as clicking the Groups pane.
+            }
+            else
+            {
+                app.Keyboard.RaiseKeyDownEvent(Key.Tab.WithShift);
+            }
+
+            Assert.Same(focusGroups ? groups : repos, window.MostFocused);
+            Assert.False(search.SuperView!.Visible);
+            Assert.Single(repos.Source!.ToList());
+        }
+        finally
+        {
+            app.End(session);
+        }
+    }
+
+    [Fact]
+    public void RepoSearch_ShouldRenderLiteralQuery_AndLetBackspaceDeleteCombinedGrapheme()
+    {
+        using var temp = new TempDirectory();
+        using var app = Application.Create().Init(DriverRegistry.Names.ANSI);
+        app.Screen = new Rectangle(0, 0, 180, 30);
+        using var window = new MainWindow(app, new RepoListStore(temp.Combine("repos.json")));
+        var session = Assert.IsType<SessionToken>(app.Begin(window));
+        try
+        {
+            app.Keyboard.RaiseKeyDownEvent(new Key('/'));
+            var search = Assert.IsAssignableFrom<TextField>(window.MostFocused);
+            app.Keyboard.RaiseKeyDownEvent(Key.E);
+            app.Keyboard.RaiseKeyDownEvent(new Key('\u0301'));
+            Assert.Equal("e\u0301", search.Text);
+            app.Keyboard.RaiseKeyDownEvent(Key.Backspace);
+            Assert.Empty(search.Text);
+
+            app.Keyboard.RaiseKeyDownEvent(Key.A);
+            app.Keyboard.RaiseKeyDownEvent(new Key('_'));
+            app.Keyboard.RaiseKeyDownEvent(Key.B);
+            app.Keyboard.RaiseKeyDownEvent(Key.Enter);
+            app.LayoutAndDraw(true);
+            Assert.Contains("‹/a_b›", app.ToString());
+            Assert.Matches(@"Del(?:ete)?\s+Remove", app.ToString());
+
+            app.Keyboard.RaiseKeyDownEvent(new Key('/'));
+            app.LayoutAndDraw(true);
+            Assert.DoesNotContain("Remove", app.ToString());
+            app.Keyboard.RaiseKeyDownEvent(Key.Home);
+            app.Keyboard.RaiseKeyDownEvent(Key.Delete);
+            Assert.Equal("_b", search.Text);
+            app.Keyboard.RaiseKeyDownEvent(Key.CursorRight.WithShift);
+            Assert.Equal(1, search.SelectedLength);
+            app.Keyboard.RaiseKeyDownEvent(Key.C.WithCtrl);
+            Assert.True(window.StopRequested);
+        }
+        finally
+        {
+            if (window.IsRunning)
+            {
+                app.End(session);
+            }
         }
     }
 

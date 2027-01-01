@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Text;
 using GitRepoSync.Cli.Commands;
 using GitRepoSync.Core.Git;
 using GitRepoSync.Core.Repos;
@@ -6,6 +7,7 @@ using GitRepoSync.Core.Sync;
 using Terminal.Gui.App;
 using Terminal.Gui.Drawing;
 using Terminal.Gui.Input;
+using Terminal.Gui.Text;
 using Terminal.Gui.ViewBase;
 using Terminal.Gui.Views;
 
@@ -22,6 +24,7 @@ internal sealed class MainWindow : Window
     private const string NoGroupsLabel = "No groups";
     private const int NoGroupsIndex = 1;
     private const int DetailsHeight = 7;
+    private const int FullFooterWidth = 120;
     private static readonly Key SearchKey = new('/');
     private static readonly Terminal.Gui.Drawing.Attribute MarkedRow = new(ColorName16.Black, ColorName16.Cyan);
     private static readonly Terminal.Gui.Drawing.Attribute FocusedMarkedRow = new(ColorName16.Black, ColorName16.BrightCyan);
@@ -35,9 +38,10 @@ internal sealed class MainWindow : Window
     private readonly ObservableCollection<string> _repoItems = [];
     private readonly HashSet<string> _markedPaths = new(RepoPath.Comparer);
     private readonly FrameView _reposFrame;
+    private readonly StatusBar _statusBar;
     private readonly Shortcut _searchShortcut;
     private readonly View _searchPanel = new() { Width = Dim.Fill(), Height = 2, Visible = false, CanFocus = true };
-    private readonly TextField _repoSearch = new() { Id = RepoSearchId, X = 3, Width = Dim.Fill(), Height = 1 };
+    private readonly RepoSearchField _repoSearch = new() { Id = RepoSearchId, X = 3, Width = Dim.Fill(), Height = 1 };
     private readonly ListView _groupsView = new() { Id = GroupsListId, Width = Dim.Fill(), Height = Dim.Fill() };
     private readonly ListView _reposView = new() { Id = ReposListId, Width = Dim.Fill(), Height = Dim.Fill(), KeystrokeNavigator = null };
     private readonly Label _details = new() { Id = DetailsId, Width = Dim.Fill(), Height = Dim.Fill() };
@@ -65,11 +69,15 @@ internal sealed class MainWindow : Window
         _reposFrame = new FrameView
         {
             X = Pos.Right(groupsFrame),
+            HotKeySpecifier = new Rune('\uffff'), // Treat underscores in the query as literal text.
             Width = Dim.Fill(),
             Height = Dim.Fill(Dim.Absolute(DetailsHeight + 1)),
         };
         _searchShortcut = new Shortcut(SearchKey, "Search", () => RunWhenOnTop(ToggleRepoSearch));
-        var statusBar = CreateStatusBar();
+        _statusBar = CreateStatusBar();
+        ViewportChanged += (_, _) => UpdateFooterVisibility();
+        _statusBar.SubViewLayout += (_, _) => LayoutVisibleShortcuts();
+        _reposFrame.ViewportChanged += (_, _) => UpdateReposTitle();
         _searchPanel.Add(new Label { X = 1, Text = "/" }, _repoSearch, new Line { Y = 1, Length = Dim.Fill() });
         _reposFrame.Add(_searchPanel, _reposView);
 
@@ -125,6 +133,13 @@ internal sealed class MainWindow : Window
             _searchEdited = true;
             RefreshRepos();
         };
+        _repoSearch.HasFocusChanged += (_, args) =>
+        {
+            if (_searchPanel.Visible && !_repoSearch.HasFocus && args.NewFocused is not null)
+            {
+                SetSearchPanelVisible(false);
+            }
+        };
         _repoSearch.KeyDown += (_, key) =>
         {
             if (key == Key.Enter)
@@ -152,19 +167,19 @@ internal sealed class MainWindow : Window
             }
         };
 
-        Add(groupsFrame, _reposFrame, detailsFrame, statusBar);
+        Add(groupsFrame, _reposFrame, detailsFrame, _statusBar);
 
         Reload();
         UpdateTitle();
         _reposView.SetFocus();
-        _app.Keyboard.KeyDown += OnSearchKeyDown;
+        _app.Keyboard.KeyDown += OnWindowShortcut;
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
-            _app.Keyboard.KeyDown -= OnSearchKeyDown;
+            _app.Keyboard.KeyDown -= OnWindowShortcut;
         }
 
         base.Dispose(disposing);
@@ -220,10 +235,20 @@ internal sealed class MainWindow : Window
         return base.OnKeyDown(key);
     }
 
-    private void OnSearchKeyDown(object? sender, Key key)
+    private void OnWindowShortcut(object? sender, Key key)
     {
-        // Reserve slash before the Groups list's type-ahead navigation can consume it.
-        if (!key.Handled && key == SearchKey && !_repoSearch.HasFocus && ReferenceEquals(_app.TopRunnableView, this))
+        if (key.Handled || !ReferenceEquals(_app.TopRunnableView, this))
+        {
+            return;
+        }
+
+        // Handle these before the text editor's Copy or the group's type-ahead.
+        if (key == Key.C.WithCtrl)
+        {
+            _app.RequestStop(this);
+            key.Handled = true;
+        }
+        else if (key == SearchKey && !_repoSearch.HasFocus)
         {
             OpenRepoSearch();
             key.Handled = true;
@@ -270,7 +295,49 @@ internal sealed class MainWindow : Window
         var searchActive = IsSearchActive;
         _searchShortcut.Key = searchActive ? Key.Esc : SearchKey;
         _searchShortcut.Title = searchActive ? "Clear search" : "Search";
+        UpdateFooterVisibility();
         UpdateReposTitle();
+    }
+
+    private void UpdateFooterVisibility()
+    {
+        var width = Viewport.Width;
+        var compact = width is > 0 and < FullFooterWidth;
+        foreach (var shortcut in _statusBar.SubViews.OfType<Shortcut>())
+        {
+            // Application-bound keys still work when their labels don't fit.
+            if (shortcut.BindKeyToApplication)
+            {
+                shortcut.Visible = (!compact || (width >= 70 && shortcut.Key == Key.F2))
+                    && (shortcut.Key != Key.Delete || !_searchPanel.Visible);
+            }
+        }
+    }
+
+    private void LayoutVisibleShortcuts()
+    {
+        // StatusBar's default alignment reserves space even for hidden shortcuts.
+        View? previous = null;
+        foreach (var shortcut in _statusBar.SubViews.Where(view => view.Visible))
+        {
+            shortcut.X = previous is null ? Pos.Absolute(0) : Pos.Right(previous);
+            previous = shortcut;
+        }
+    }
+
+    private sealed class RepoSearchField : TextField
+    {
+        protected override void OnTextChanged()
+        {
+            var insertionPoint = InsertionPoint;
+            base.OnTextChanged();
+            // A separately typed accent can merge into the previous grapheme.
+            // In that case the caret belongs at the end, not one column before it.
+            if (insertionPoint > GraphemeHelper.GetGraphemeCount(Text))
+            {
+                MoveEnd();
+            }
+        }
     }
 
     private void SwitchPane()
@@ -381,7 +448,14 @@ internal sealed class MainWindow : Window
     {
         var query = _repoSearch.Text;
         var indicator = !_searchPanel.Visible && query.Length > 0 ? $" ‹/{query}›" : string.Empty;
-        _reposFrame.Title = $"Repos ({_markedPaths.Count} selected, Space to mark{indicator})";
+        var title = $"Repos ({_markedPaths.Count} selected, Space to mark{indicator})";
+        if (indicator.Length > 0 && _reposFrame.Viewport.Width is > 0 and var width && title.GetColumns() > width)
+        {
+            // Keep the active filter ahead of the optional marking help on narrow screens.
+            title = $"Repos ({_markedPaths.Count}){indicator}";
+        }
+
+        _reposFrame.Title = title;
     }
 
     private string FormatRepoLine(RepoEntry repo)
