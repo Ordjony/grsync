@@ -49,6 +49,27 @@ public sealed class GrsCommandTests : IAsyncLifetime
         Assert.False(File.Exists(_configPath));
     }
 
+    [Fact]
+    public async Task Scan_ShouldExcludeWholeDirectoryNamesOnlyForThisRun()
+    {
+        var root = Path.Join(_sandbox.Root, "scan");
+        var hidden = Path.Join(root, "nested", ".Worktrees", "checkout");
+        var custom = Path.Join(root, "vendor");
+        var kept = Path.Join(root, ".Worktrees-old", "app");
+        foreach (var path in new[] { hidden, custom, kept })
+        {
+            await _sandbox.GitAsync(_sandbox.Root, "init", path);
+        }
+
+        var scan = await RunAsync("scan", root, "-r", "--exclude-dir", ".Worktrees", "--exclude-dir", "vendor");
+        var store = new RepoListStore(_configPath);
+        Assert.Equal(0, scan.ExitCode);
+        Assert.Equal(kept, Assert.Single((await store.LoadAsync(Token)).Repos).Path);
+
+        Assert.Equal(0, (await RunAsync("scan", root, "-r")).ExitCode);
+        Assert.Equal([kept, hidden, custom], (await store.LoadAsync(Token)).Repos.Select(repo => repo.Path));
+    }
+
     [Theory]
     [InlineData("--recursive")]
     [InlineData("-r")]

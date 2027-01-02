@@ -1,20 +1,23 @@
 using System.CommandLine;
-using GitRepoSync.Core.Git;
 using GitRepoSync.Core.Repos;
 
 namespace GitRepoSync.Cli.Commands;
 
 internal static class ScanCommand
 {
-    private static readonly TimeSpan GitTimeout = TimeSpan.FromSeconds(30);
-
     public static Command Create()
     {
         var path = new Argument<string>("path") { Description = "Folder containing repositories to add." };
         var recursive = new Option<bool>("--recursive", "-r") { Description = "Scan all levels of subfolders." };
+        var exclude = new Option<string[]>("--exclude-dir")
+        {
+            HelpName = "name",
+            Description = "Skip directories by exact name. Repeat to exclude multiple names.",
+            Arity = ArgumentArity.OneOrMore
+        };
         var group = new Option<string?>("--group", "-g") { Description = "Group to put newly added repos in.", HelpName = "group" };
         var branch = new Option<string?>("--branch", "-b") { Description = "Only pull newly added repos while this branch is checked out.", HelpName = "branch" };
-        var command = new Command("scan", "Find git repositories in subfolders and add them to the list.") { path, recursive, group, branch };
+        var command = new Command("scan", "Find git repositories in subfolders and add them to the list.") { path, recursive, exclude, group, branch };
         command.SetAction(CommandContext.Handle(async (context, parseResult, cancellationToken) =>
         {
             var input = parseResult.GetRequiredValue(path);
@@ -33,7 +36,8 @@ internal static class ScanCommand
                 throw new RepoListException($"Folder '{folder}' does not exist.");
             }
 
-            var paths = await FindRepositoriesAsync(folder, parseResult.GetValue(recursive), cancellationToken);
+            var paths = await RepositoryScanner.FindAsync(
+                folder, parseResult.GetValue(recursive), parseResult.GetValue(exclude) ?? [], cancellationToken);
             if (paths.Count == 0)
             {
                 await context.Out.WriteLineAsync($"No git repositories found in subfolders of '{folder}'.");
@@ -86,60 +90,5 @@ internal static class ScanCommand
         }));
 
         return command;
-    }
-
-    private static async Task<List<string>> FindRepositoriesAsync(string root, bool recursive, CancellationToken cancellationToken)
-    {
-        var git = new GitRunner();
-        var paths = new List<string>();
-        var pending = new Stack<string>();
-        var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
-        pending.Push(root);
-
-        while (pending.TryPop(out var parent))
-        {
-            try
-            {
-                foreach (var folder in Directory.EnumerateDirectories(parent, "*", options))
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (RepoPath.Comparer.Equals(Path.GetFileName(folder), ".git"))
-                    {
-                        continue;
-                    }
-
-                    var metadata = Path.Join(folder, ".git");
-                    var isBare = false;
-                    if (Directory.Exists(metadata) || File.Exists(metadata))
-                    {
-                        var result = await git.RunAsync(folder, ["rev-parse", "--is-inside-work-tree", "--show-prefix"], GitTimeout, cancellationToken);
-                        if (result.Succeeded && result.Output == "true")
-                        {
-                            paths.Add(folder);
-                        }
-                    }
-                    else if (File.Exists(Path.Join(folder, "HEAD")) && Directory.Exists(Path.Join(folder, "objects")))
-                    {
-                        var result = await git.RunAsync(folder, ["rev-parse", "--is-bare-repository"], GitTimeout, cancellationToken);
-                        isBare = result.Succeeded && result.Output == "true";
-                        if (isBare)
-                        {
-                            paths.Add(folder);
-                        }
-                    }
-
-                    if (recursive && !isBare)
-                    {
-                        pending.Push(folder);
-                    }
-                }
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or GitNotFoundException or TimeoutException)
-            {
-                throw new RepoListException($"Could not scan '{parent}'. {exception.Message}", exception);
-            }
-        }
-
-        return paths;
     }
 }

@@ -18,6 +18,8 @@ grsync add ~/dotfiles --name dots                  # name defaults to the folder
 grsync add ~/src/some-repo --branch main           # pull only while main is checked out
 grsync scan ~/src                                  # add repos in immediate subfolders
 grsync scan ~/src --recursive                      # also scan deeper subfolders (-r)
+grsync scan ~/src --recursive --exclude-dir .Worktrees
+grsync scan ~/src -r --exclude-dir .Worktrees --exclude-dir vendor
 grsync scan ~/src --group work --branch main       # set the group (-g) and branch (-b) for new entries
 grsync list [--group work]                         # show repos
 grsync group add dots home                         # put a repo in more groups
@@ -35,6 +37,8 @@ grsync sync --force                                # switch repos to their confi
 
 grsync                                             # open the terminal UI (same as `grsync tui`)
 ```
+
+`--exclude-dir <name>` skips matching subfolders and their contents by exact folder name for this scan only. Repeat it for multiple names. Existing entries are not removed.
 
 `grsync scan` skips repository paths that are already listed. When several repositories share a folder name, scan adds a numeric suffix to give each a unique name. Recursive scans skip directory symlinks and Git metadata.
 
