@@ -13,8 +13,16 @@ internal static class ScanCommand
         {
             HelpName = "name",
             Description = "Skip directories by exact name. Repeat to exclude multiple names.",
-            Arity = ArgumentArity.OneOrMore
+            // Let the parser recognize following options (especially --help) before validating names.
+            Arity = ArgumentArity.ZeroOrMore
         };
+        exclude.Validators.Add(result =>
+        {
+            if (result.Tokens.Count != result.IdentifierTokenCount || result.Tokens.Any(token => token.Value.Length == 0))
+            {
+                result.AddError("Each --exclude-dir requires a directory name.");
+            }
+        });
         var group = new Option<string?>("--group", "-g") { Description = "Group to put newly added repos in.", HelpName = "group" };
         var branch = new Option<string?>("--branch", "-b") { Description = "Only pull newly added repos while this branch is checked out.", HelpName = "branch" };
         var command = new Command("scan", "Find git repositories in subfolders and add them to the list.") { path, recursive, exclude, group, branch };

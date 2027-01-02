@@ -49,6 +49,28 @@ public sealed class GrsCommandTests : IAsyncLifetime
         Assert.False(File.Exists(_configPath));
     }
 
+    [Theory]
+    [InlineData("--help")]
+    [InlineData("--recursive")]
+    [InlineData("vendor", "--exclude-dir", "--recursive")]
+    public async Task Scan_ShouldNotImportWhenAnExclusionNameIsMissing(params string[] flags)
+    {
+        var root = Path.Join(_sandbox.Root, "scan");
+        await _sandbox.GitAsync(_sandbox.Root, "init", Path.Join(root, "repo"));
+
+        var result = await RunAsync(["scan", root, "--exclude-dir", .. flags]);
+
+        Assert.False(File.Exists(_configPath));
+        if (flags[0] == "--help")
+        {
+            Assert.Contains("--exclude-dir", result.Output);
+        }
+        else
+        {
+            Assert.Equal(2, result.ExitCode);
+        }
+    }
+
     [Fact]
     public async Task Scan_ShouldExcludeWholeDirectoryNamesOnlyForThisRun()
     {
